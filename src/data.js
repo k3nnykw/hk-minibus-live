@@ -743,6 +743,51 @@ window.MBData = (() => {
     return bestIdx;
   }
 
+  // Find the matching boarding stop on the companion route (58 <-> 69X) at the same area.
+  // Excludes alight-only final termini; returns null when the other route does not serve the area.
+  function findCompanionStop(route, dir, idx) {
+    if (route !== '69X' && route !== '58') return null;
+    const otherRoute = route === '69X' ? '58' : '69X';
+    const srcList = STOPS[laneKey(route, dir)];
+    if (!srcList) return null;
+    const si = clamp(Number(idx) || 0, 0, srcList.length - 1);
+    if (si >= srcList.length - 1) return null;
+    const srcStop = srcList[si];
+    if (!srcStop) return null;
+
+    // Priority 1: Home stop pair (Cyberport Rd Phase 2)
+    if (route === '69X' && dir === 'out' && si === 3) return { route: '58', dir: 'out', idx: 4 };
+    if (route === '58' && dir === 'out' && si === 4) return { route: '69X', dir: 'out', idx: 3 };
+
+    const dirs = ['out', 'in'];
+    // Priority 2: Exact stop ID match
+    for (const d of dirs) {
+      const list = STOPS[laneKey(otherRoute, d)];
+      if (!list) continue;
+      for (let i = 0; i < list.length - 1; i++) {
+        if (list[i].id === srcStop.id) return { route: otherRoute, dir: d, idx: i };
+      }
+    }
+
+    // Priority 3: Nearest physical stop within ~200m (0.0018 deg at this latitude)
+    const cosLat = Math.cos(srcStop.lat * Math.PI / 180);
+    let best = null;
+    let bestDist = Infinity;
+    for (const d of dirs) {
+      const list = STOPS[laneKey(otherRoute, d)];
+      if (!list) continue;
+      for (let i = 0; i < list.length - 1; i++) {
+        const s = list[i];
+        const dist = Math.hypot(s.lat - srcStop.lat, (s.lon - srcStop.lon) * cosLat);
+        if (dist <= 0.0018 && dist < bestDist) {
+          bestDist = dist;
+          best = { route: otherRoute, dir: d, idx: i };
+        }
+      }
+    }
+    return best;
+  }
+
   // Built-in deterministic rush-hour fixture for ?demo=1 offline/CI verification only.
   // Every bus pos is an exact 0-based fractional stop index.
   function getDemoDataset(nowMs) {
@@ -802,7 +847,7 @@ window.MBData = (() => {
   return {
     STOPS, ROAD_GEOM, SEG_MIN, LANES, STOP_GEOM_IDX,
     parseSweepResults, parseTrafficXml, fetchLiveDataset,
-    evaluateBusForStop, getStopArrivals, getRouteAlert, busLatLon, findOppositeStopIdx,
+    evaluateBusForStop, getStopArrivals, getRouteAlert, busLatLon, findOppositeStopIdx, findCompanionStop,
     getDemoDataset, laneKey
   };
 })();

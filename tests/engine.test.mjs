@@ -547,6 +547,28 @@ test('Constant firstTs across polls does not flag a normally moving bus as stuck
   assert.equal(curr.buses[0].slow, false);
 });
 
+test('findCompanionStop links shared 69X/58 corridor stops and returns null off-corridor', () => {
+  const MB = loadDataModule();
+  assert.equal(typeof MB.findCompanionStop, 'function', 'MBData.findCompanionStop must exist');
+
+  // Priority 1: Home stop pair Cyberport Rd (Phase 2)
+  const home69 = MB.findCompanionStop('69X', 'out', 3);
+  assert.deepEqual({ ...home69 }, { route: '58', dir: 'out', idx: 4 });
+  assert.equal(MB.STOPS['69X_1'][3].short, 'Phase 2');
+  assert.equal(MB.STOPS['58_1'][4].short, 'Phase 2');
+  const home58 = MB.findCompanionStop('58', 'out', 4);
+  assert.deepEqual({ ...home58 }, { route: '69X', dir: 'out', idx: 3 });
+
+  // Priority 2: Exact stop ID match (Cyberport 3 on 69X out -> 58 in)
+  const cyb3 = MB.findCompanionStop('69X', 'out', 2);
+  assert.deepEqual({ ...cyb3 }, { route: '58', dir: 'in', idx: 6 });
+  assert.equal(MB.STOPS['58_2'][cyb3.idx].id, MB.STOPS['69X_1'][2].id);
+
+  // Off-corridor stops have no companion
+  assert.equal(MB.findCompanionStop('69X', 'out', 12), null);
+  assert.equal(MB.findCompanionStop('58', 'out', 12), null);
+});
+
 test('Route 58 inbound home stop does not inherit outbound homeTimetableClaim', () => {
   const MB = loadDataModule();
   const ds = {

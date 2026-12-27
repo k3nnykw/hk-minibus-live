@@ -23,7 +23,7 @@ window.MBViewRouteTimeline = (() => {
     }
 
     // Priority 1: Selected boarding stop
-    if (sel.route === route && sel.dir === dir) tryPlace(sel.idx);
+    if (sel && sel.route === route && sel.dir === dir) tryPlace(sel.idx);
     // Priority 2: Terminus endpoints
     tryPlace(0);
     tryPlace(n - 1);
@@ -38,14 +38,13 @@ window.MBViewRouteTimeline = (() => {
     return visible;
   }
 
-  function renderLaneSvg(dataset, state, route, dir, activeBusId, selectableIds) {
+  function renderLaneSvg(dataset, state, route, dir, activeBusId, selectableIds, boardingStop) {
     const key = `${route}_${dir === 'out' ? '1' : '2'}`;
     const stops = window.MBData.STOPS[key];
     const buses = dataset.buses.filter(b => b.route === route && b.dir === dir);
-    const sel = state.selectedStop;
-    const isSelRoute = sel.route === route;
+    const hasBoarding = !!boardingStop && boardingStop.route === route;
     // Direct-vs-turnaround polarity matches active boarding direction (identical to route-map!)
-    const isTurnLane = isSelRoute ? (dir !== sel.dir) : (dir === 'in');
+    const isTurnLane = hasBoarding ? (dir !== boardingStop.dir) : (dir === 'in');
     const baseCol = route === '69X' ? '#059669' : '#0284c7';
     const laneCol = isTurnLane ? '#d97706' : baseCol;
     const W = 860, padX = 52, yLine = 52;
@@ -71,11 +70,11 @@ window.MBViewRouteTimeline = (() => {
     }
 
     // Stops with collision-free labels
-    const visibleLabels = pickVisibleLabels(stops, sel, route, dir, padX, step);
+    const visibleLabels = pickVisibleLabels(stops, boardingStop, route, dir, padX, step);
     for (let i = 0; i < n; i++) {
       const s = stops[i];
       const x = padX + i * step;
-      const isSelected = isSelRoute && sel.dir === dir && sel.idx === i;
+      const isSelected = hasBoarding && boardingStop.dir === dir && boardingStop.idx === i;
       const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
       const labelX = i === 0 ? Math.max(8, x - 6) : (i === n - 1 ? Math.min(W - 8, x + 6) : x);
 
@@ -124,10 +123,10 @@ window.MBViewRouteTimeline = (() => {
       }
       const b = cl.items[0].b;
       let tag = '';
-      if (isSelRoute) {
-        const ev = window.MBData.evaluateBusForStop(b, sel.route, sel.dir, sel.idx);
+      if (hasBoarding) {
+        const ev = window.MBData.evaluateBusForStop(b, boardingStop.route, boardingStop.dir, boardingStop.idx);
         if (ev) tag = ev.etaLabel;
-        else if (b.dir === sel.dir && b.pos > sel.idx) tag = b.bunched ? 'Bunched' : 'Passed';
+        else if (b.dir === boardingStop.dir && b.pos > boardingStop.idx) tag = b.bunched ? 'Bunched' : 'Passed';
         else tag = isTurnLane ? 'Returning' : 'En route';
       } else {
         tag = b.bunched ? 'Bunched' : (isTurnLane ? 'Returning' : 'En route');
@@ -194,16 +193,16 @@ window.MBViewRouteTimeline = (() => {
     return `<svg class="rt-svg" viewBox="0 0 ${W} 108">${svg}</svg>`;
   }
 
-  function renderRouteCard(dataset, state, route, title, activeBusId, selectableIds) {
+  function renderRouteCard(dataset, state, route, title, activeBusId, selectableIds, boardingStop) {
     const outStops = window.MBData.STOPS[`${route}_1`];
     const inStops  = window.MBData.STOPS[`${route}_2`];
     const outCount = dataset.buses.filter(b => b.route === route && b.dir === 'out').length;
     const inCount  = dataset.buses.filter(b => b.route === route && b.dir === 'in').length;
     const pillCls  = route === '69X' ? 'r69x' : 'r58';
     const activeCls = route === '69X' ? 'out-69x' : 'out-58';
-    const isSelRoute = state.selectedStop.route === route;
-    const outIsTurn = isSelRoute && state.selectedStop.dir === 'in';
-    const inIsTurn = !isSelRoute || state.selectedStop.dir === 'out';
+    const hasBoarding = !!boardingStop && boardingStop.route === route;
+    const outIsTurn = hasBoarding && boardingStop.dir === 'in';
+    const inIsTurn = hasBoarding ? boardingStop.dir === 'out' : true;
 
     return `
       <section class="rt-track-card">
@@ -221,7 +220,7 @@ window.MBViewRouteTimeline = (() => {
             <span class="rt-lane-count">${outCount} live GPS</span>
           </div>
           <div class="rt-svg-wrap">
-            <div class="rt-svg-scroll">${renderLaneSvg(dataset, state, route, 'out', activeBusId, selectableIds)}</div>
+            <div class="rt-svg-scroll">${renderLaneSvg(dataset, state, route, 'out', activeBusId, selectableIds, boardingStop)}</div>
           </div>
         </div>
 
@@ -233,7 +232,7 @@ window.MBViewRouteTimeline = (() => {
             <span class="rt-lane-count">${inCount} live GPS</span>
           </div>
           <div class="rt-svg-wrap">
-            <div class="rt-svg-scroll">${renderLaneSvg(dataset, state, route, 'in', activeBusId, selectableIds)}</div>
+            <div class="rt-svg-scroll">${renderLaneSvg(dataset, state, route, 'in', activeBusId, selectableIds, boardingStop)}</div>
           </div>
           <div class="rt-swipe-hint">Swipe track horizontally →</div>
         </div>
@@ -286,22 +285,75 @@ window.MBViewRouteTimeline = (() => {
     if (!state || !state.dataset) return renderLoading();
     const ds = state.dataset;
     const sel = state.selectedStop;
-    const stopKey = `${sel.route}_${sel.dir === 'out' ? '1' : '2'}`;
-    const stopList = window.MBData.STOPS[stopKey];
-    const stopObj = stopList[sel.idx] || stopList[0];
-    const destName = stopList[stopList.length - 1].short;
-    const arrivals = window.MBData.getStopArrivals(ds, sel.route, sel.dir, sel.idx);
-    const alert = window.MBData.getRouteAlert(ds, sel.route, sel.dir, sel.idx);
+    const companion = state.routeFilter === 'all' ? window.MBData.findCompanionStop(sel.route, sel.dir, sel.idx) : null;
+    const activeStops = companion ? [sel, companion] : [sel];
+
+    const sections = activeStops.map(stop => {
+      const key = `${stop.route}_${stop.dir === 'out' ? '1' : '2'}`;
+      const list = window.MBData.STOPS[key];
+      return {
+        stop,
+        stopObj: list[stop.idx] || list[0],
+        destName: list[list.length - 1].short,
+        arrivals: window.MBData.getStopArrivals(ds, stop.route, stop.dir, stop.idx),
+        alert: window.MBData.getRouteAlert(ds, stop.route, stop.dir, stop.idx)
+      };
+    });
+
+    const primary = sections[0];
+    const stopObj = primary.stopObj;
+    const destName = primary.destName;
+    const arrivals = primary.arrivals;
+    const alert = primary.alert;
+    const companionSection = sections[1] || null;
+    const companionDestName = companionSection ? companionSection.destName : '';
+    const allArrivals = sections.flatMap(s => s.arrivals);
     const show69 = state.routeFilter === 'all' || state.routeFilter === '69X';
     const show58 = state.routeFilter === 'all' || state.routeFilter === '58';
 
-    // Always scope active bus & clickable track markers to the current boarding stop's arrivals
-    const selectableIds = new Set(arrivals.map(a => a.bus.id));
-    const activeArr = arrivals.find(a => a.bus.id === state.selectedBusId) || arrivals[0] || null;
+    // Scope active bus & clickable track markers to every active boarding stop's arrivals
+    const selectableIds = new Set(allArrivals.map(a => a.bus.id));
+    const activeArr = allArrivals.find(a => a.bus.id === state.selectedBusId) || allArrivals[0] || null;
     const activeBusId = activeArr ? activeArr.bus.id : null;
-    const firstArr = arrivals[0] || null;
+    const firstArr = allArrivals[0] || null;
 
+    const boarding58 = activeStops.find(s => s.route === '58') || null;
+    const boarding69 = activeStops.find(s => s.route === '69X') || null;
     const canFlip = window.MBApp.canFlipDirection(sel);
+    const summaryRouteText = companionSection
+      ? `${esc(sel.route)} → ${esc(destName)} · ${esc(companion.route)} → ${esc(companionDestName)}`
+      : `${esc(sel.route)} → ${esc(destName)}`;
+    const summaryNextHtml = companionSection
+      ? `Next: ${sections.map(sec => `${esc(sec.stop.route)} <strong>${sec.arrivals[0] ? esc(sec.arrivals[0].etaLabel) : 'No live GPS'}</strong>`).join(' · ')}`
+      : `Next bus: <strong>${firstArr ? esc(firstArr.etaLabel) : 'No live GPS'}</strong>${firstArr ? ' · ' + esc(firstArr.confLabel) : ''}`;
+
+    const renderArrRows = (list) => list.length ? list.map(a => `
+      <div class="rt-arr-row ${a.bus.id === activeBusId ? 'selected' : ''}" role="button" tabindex="0" data-act="selectBus" data-id="${esc(a.bus.id)}">
+        <div class="rt-arr-main">
+          <div class="rt-arr-eta ${esc(a.conf)}">${esc(a.etaLabel)}</div>
+          <div class="rt-arr-where">${esc(a.where)}</div>
+          <div class="rt-arr-sub">${a.role === 'direct' ? 'On your side' : 'Turning around first'}</div>
+        </div>
+        ${window.MBApp.confBadgeHtml(a.conf, a.confLabel)}
+      </div>
+    `).join('') : `<div class="rt-empty-arr">No incoming GPS buses currently tracked for this stop.</div>`;
+
+    const sideScheduleHtml = companionSection
+      ? sections.map(sec => `
+          <section class="rt-route-sec">
+            <div class="rt-route-sec-head">
+              <span class="route-pill ${sec.stop.route === '69X' ? 'r69x' : 'r58'}">${esc(sec.stop.route)}</span>
+              <span>To ${esc(sec.destName)}</span>
+            </div>
+            ${window.MBApp.alertBoxHtml(sec.alert)}
+            <div class="rt-arr-list">${renderArrRows(sec.arrivals)}</div>
+          </section>
+        `).join('')
+      : `
+          ${window.MBApp.alertBoxHtml(alert)}
+          <div class="rt-arr-list">${renderArrRows(arrivals)}</div>
+          ${state.routeFilter === 'all' ? `<div class="rt-only-note">Only ${esc(sel.route)} stops here — pick a shared Cyberport, Bel-Air, Tin Wan, or Aberdeen stop to see both routes.</div>` : ''}
+        `;
 
     return `
       <div class="rt-wrap">
@@ -325,16 +377,16 @@ window.MBViewRouteTimeline = (() => {
 
           <div class="rt-mob-summary">
             <div class="rt-mob-sum-left">
-              <div class="rt-mob-sum-stop">★ ${esc(stopObj.name)} (${esc(sel.route)} → ${esc(destName)})</div>
-              <div class="rt-mob-sum-next">Next bus: <strong>${firstArr ? esc(firstArr.etaLabel) : 'No live GPS'}</strong>${firstArr ? ' · ' + esc(firstArr.confLabel) : ''}</div>
+              <div class="rt-mob-sum-stop">★ ${esc(stopObj.name)} (${summaryRouteText})</div>
+              <div class="rt-mob-sum-next">${summaryNextHtml}</div>
             </div>
             ${canFlip ? `<button type="button" class="rt-flip-btn" data-act="flipDir">⇄ Flip dir</button>` : ''}
           </div>
 
           <div class="rt-main-grid">
             <div class="rt-tracks-col">
-              ${show58 ? renderRouteCard(ds, state, '58', 'Aberdeen ↔ Kennedy Town', activeBusId, selectableIds) : ''}
-              ${show69 ? renderRouteCard(ds, state, '69X', 'Cyberport ↔ Causeway Bay', activeBusId, selectableIds) : ''}
+              ${show58 ? renderRouteCard(ds, state, '58', 'Aberdeen ↔ Kennedy Town', activeBusId, selectableIds, boarding58) : ''}
+              ${show69 ? renderRouteCard(ds, state, '69X', 'Cyberport ↔ Causeway Bay', activeBusId, selectableIds, boarding69) : ''}
 
               <div class="rt-legend-bar">
                 <span class="rt-leg-item"><span class="rt-leg-dot" style="background:#059669"></span>69X Direct</span>
@@ -350,25 +402,14 @@ window.MBViewRouteTimeline = (() => {
                 <div>
                   <div class="rt-stop-kicker">Boarding From</div>
                   <div class="rt-stop-title">${esc(stopObj.name)}</div>
-                  <div class="rt-stop-dir">Route <strong>${esc(sel.route)}</strong> · Heading to ${esc(destName)}</div>
+                  <div class="rt-stop-dir">${companionSection
+                    ? `${esc(sel.route)} → ${esc(destName)} · ${esc(companion.route)} → ${esc(companionDestName)}`
+                    : `Route <strong>${esc(sel.route)}</strong> · Heading to ${esc(destName)}`}</div>
                 </div>
                 ${canFlip ? `<button type="button" class="rt-flip-btn" data-act="flipDir" title="Switch to opposite direction">⇄ Flip dir</button>` : ''}
               </div>
 
-              ${window.MBApp.alertBoxHtml(alert)}
-
-              <div class="rt-arr-list">
-                ${arrivals.length ? arrivals.map(a => `
-                  <div class="rt-arr-row ${a.bus.id === activeBusId ? 'selected' : ''}" role="button" tabindex="0" data-act="selectBus" data-id="${esc(a.bus.id)}">
-                    <div class="rt-arr-main">
-                      <div class="rt-arr-eta ${esc(a.conf)}">${esc(a.etaLabel)}</div>
-                      <div class="rt-arr-where">${esc(a.where)}</div>
-                      <div class="rt-arr-sub">${a.role === 'direct' ? 'On your side' : 'Turning around first'}</div>
-                    </div>
-                    ${window.MBApp.confBadgeHtml(a.conf, a.confLabel)}
-                  </div>
-                `).join('') : `<div class="rt-empty-arr">No incoming GPS buses currently tracked for this stop.</div>`}
-              </div>
+              ${sideScheduleHtml}
 
               ${activeArr ? `
                 <div class="rt-raw-wrap">
