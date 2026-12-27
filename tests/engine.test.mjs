@@ -1,0 +1,557 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+function loadDataModule() {
+  const code = fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8');
+  const ctx = {
+    window: {}, console, Date, Math, Number, Array, Object, Set, Map, Promise,
+    parseFloat, parseInt, isFinite, AbortController, setTimeout, clearTimeout
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  assert.ok(ctx.window.MBData, 'window.MBData must be exported');
+  return ctx.window.MBData;
+}
+
+test('STOPS contains all 47 real eGMB stops across 69X_1, 69X_2, 58_1, 58_2 with valid WGS84 coords', () => {
+  const MB = loadDataModule();
+  assert.equal(MB.STOPS['69X_1'].length, 14);
+  assert.equal(MB.STOPS['69X_2'].length, 8);
+  assert.equal(MB.STOPS['58_1'].length, 14);
+  assert.equal(MB.STOPS['58_2'].length, 11);
+  for (const [k, list] of Object.entries(MB.STOPS)) {
+    for (const s of list) {
+      assert.ok(s.lat > 22.24 && s.lat < 22.29, `${k} stop ${s.seq} lat out of HK Island South/West bounds`);
+      assert.ok(s.lon > 114.11 && s.lon < 114.19, `${k} stop ${s.seq} lon out of HK Island South/West bounds`);
+    }
+  }
+  // Privacy invariant: no residential tower names in public repo stop definitions
+  const rawSrc = fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8');
+  assert.ok(!/south\s+tower/i.test(rawSrc), 'Must not include personal residential tower names in public repo');
+});
+
+test('ROAD_GEOM contains road-snapped polylines for all 4 directions', () => {
+  const MB = loadDataModule();
+  for (const k of ['69X_1', '69X_2', '58_1', '58_2']) {
+    assert.ok(Array.isArray(MB.ROAD_GEOM[k]), `Missing ROAD_GEOM[${k}]`);
+    assert.ok(MB.ROAD_GEOM[k].length >= 30, `ROAD_GEOM[${k}] should be road-snapped (>=30 pts)`);
+  }
+});
+
+test('Pure-GPS inference strictly discards Scheduled / 未開出 / 未开出 timetable ghosts', () => {
+  const MB = loadDataModule();
+  assert.equal(typeof MB.parseSweepResults, 'function', 'MBData.parseSweepResults must exist');
+  const nowIso = '2026-12-27T18:25:15+08:00';
+  const results = [
+    {
+      route: '69X', dir: 'out', rseq: 1, sseq: 4,
+      etas: [
+        { diff: 9, timestamp: '2026-12-27T18:34:00+08:00', remarks_en: 'Scheduled', remarks_tc: '未開出', remarks_sc: '未开出' },
+        { diff: 16, timestamp: '2026-12-27T18:41:00+08:00', remarks_en: null, remarks_tc: '未開出', remarks_sc: null },
+        { diff: 26, timestamp: '2026-12-27T18:51:00+08:00', remarks_en: null, remarks_tc: null, remarks_sc: '未开出' }
+      ]
+    }
+  ];
+  const ds = MB.parseSweepResults(results, { nowMs: Date.parse(nowIso) });
+  assert.equal(ds.buses.length, 0, 'Zero scheduled rows may appear as real GPS buses');
+  assert.equal(ds.ignoredScheduledHome, 3, 'All 3 scheduled rows at home stop must be counted as hidden');
+  assert.equal(ds.homeTimetableClaim['69X'], 9, 'First scheduled claim should be recorded for warning banner');
+});
+
+test('Pure-GPS inference detects real GPS buses, rush-hour bunching (<=90s), and segment slowdowns', () => {
+  const MB = loadDataModule();
+  const base = Date.parse('2026-12-27T18:25:15+08:00');
+  const iso = (sec) => new Date(base + sec * 1000).toISOString();
+  const results = [
+    // Two 58 inbound buses bunched 28 seconds apart at seq 6 (Info Cres), plus a 4m46s slow stretch from seq 9 -> seq 10
+    { route: '58', dir: 'in', rseq: 2, sseq: 5, etas: [] },
+    {
+      route: '58', dir: 'in', rseq: 2, sseq: 6,
+      etas: [
+        { diff: 0, timestamp: iso(27), remarks_en: null, remarks_tc: null, remarks_sc: null },
+        { diff: 1, timestamp: iso(55), remarks_en: null, remarks_tc: null, remarks_sc: null }
+      ]
+    },
+    {
+      route: '58', dir: 'in', rseq: 2, sseq: 9,
+      etas: [
+        { diff: 2, timestamp: iso(147), remarks_en: null, remarks_tc: null, remarks_sc: null },
+        { diff: 3, timestamp: iso(176), remarks_en: null, remarks_tc: null, remarks_sc: null }
+      ]
+    },
+    {
+      route: '58', dir: 'in', rseq: 2, sseq: 10,
+      etas: [
+        { diff: 7, timestamp: iso(433), remarks_en: null, remarks_tc: null, remarks_sc: null },
+        { diff: 8, timestamp: iso(462), remarks_en: null, remarks_tc: null, remarks_sc: null }
+      ]
+    }
+  ];
+  const ds = MB.parseSweepResults(results, { nowMs: base });
+  const in58 = ds.buses.filter(b => b.route === '58' && b.dir === 'in');
+  assert.equal(in58.length, 2, 'Should detect both bunched 58 inbound GPS buses');
+  assert.ok(in58.every(b => b.bunched === true), 'Both buses within 28s must be flagged bunched=true');
+  assert.ok(ds.slowZones.some(z => z.route === '58' && z.dir === 'in'), 'Should detect slow segment when live delta greatly exceeds baseline');
+});
+
+test('Cross-poll stuck-bus detection flags a bus whose ETA does not drop across polls', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-27T18:25:00+08:00');
+  const mk = (ts, diff) => [{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [{ diff, timestamp: new Date(ts + diff * 60000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+  }];
+  const prev = MB.parseSweepResults(mk(t0, 4), { nowMs: t0 });
+  // 50 seconds later, bus is STILL reporting 4 min at the exact same stop!
+  const curr = MB.parseSweepResults(mk(t0 + 50000, 4), { nowMs: t0 + 50000, prevDataset: prev });
+  assert.equal(curr.buses.length, 1);
+  assert.equal(curr.buses[0].slow, true, 'Bus stalled across polls should be flagged slow=true');
+});
+
+test('busLatLon projects accurately between consecutive stops along ROAD_GEOM', () => {
+  const MB = loadDataModule();
+  // 69X_2 idx 0 is Causeway Bay (~22.2807), idx 1 is Ocean Court (~22.2476)
+  const llStart = MB.busLatLon({ route: '69X', dir: 'in', pos: 0.0 });
+  const llMid   = MB.busLatLon({ route: '69X', dir: 'in', pos: 0.95 });
+  assert.ok(llStart[0] > 22.275, 'pos=0.0 on 69X_2 must be near Causeway Bay');
+  assert.ok(llMid[0] < 22.255, 'pos=0.95 on 69X_2 must be south of Aberdeen Tunnel near Ocean Court');
+});
+
+test('getRouteAlert returns concise shortBody and never leaks stale Tin Wan text when no slow zone exists', () => {
+  const MB = loadDataModule();
+  const ds = {
+    polledAt: 'Live · 19:00 HKT', isLive: true, ignoredScheduledHome: 2,
+    slowZones: [], homeTimetableClaim: { '69X': 10 },
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 2.5, bunched: false, slow: false, where: 'Near Aberdeen', raw: '' }
+    ]
+  };
+  const al69 = MB.getRouteAlert(ds, '69X', 'out', 3);
+  assert.equal(al69.kind, 'warn');
+  assert.ok(al69.shortBody && al69.shortBody.length > 5, 'Alert must include shortBody');
+  assert.ok(!/Tin Wan/i.test(al69.title), 'Non-slow alert must not mention Tin Wan');
+});
+
+function loadAppModule({ search = '', hash = '' } = {}) {
+  const store = new Map();
+  const location = { search, hash, pathname: '/' };
+  let replacedUrl = null;
+  const localStorage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => { store.delete(k); }
+  };
+  const history = { replaceState: (_s, _t, url) => { replacedUrl = url; location.hash = ''; } };
+  const window = { location, history, localStorage, innerWidth: 1024, addEventListener() {}, MBData: null };
+  const stage = {
+    innerHTML: '',
+    parentNode: null,
+    classList: { toggle() {}, add() {}, remove() {} },
+    querySelector() { return null; }
+  };
+  const doc = {
+    hidden: false,
+    documentElement: { dataset: {} },
+    body: { classList: { toggle() {} } },
+    querySelectorAll() { doc.__queryCount++; return []; },
+    getElementById(id) { return id === 'appStage' ? stage : null; },
+    addEventListener() {},
+    createElement() { return { className: '', id: '', innerHTML: '', setAttribute() {} }; },
+    __queryCount: 0,
+    __stage: stage
+  };
+  const navigator = { onLine: true };
+  const ctx = {
+    window, document: doc, navigator, console, Date, Math, Number, Array, Object, Set, Map, Promise,
+    parseFloat, parseInt, isFinite, URLSearchParams, decodeURIComponent, String, JSON
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'app.js'), 'utf8'), ctx);
+  assert.ok(ctx.window.MBApp, 'window.MBApp must be exported');
+  return { MB: ctx.window.MBApp, store, location, window, document: doc, getReplacedUrl: () => replacedUrl };
+}
+
+test('Multi-stop parseSweepResults keeps b.pos anchored to firstSeq and uses live observation ETA', () => {
+  const MB = loadDataModule();
+  const base = Date.parse('2026-12-27T18:25:15+08:00');
+  const iso = (sec) => new Date(base + sec * 1000).toISOString();
+  const results = [
+    {
+      route: '58', dir: 'out', rseq: 1, sseq: 5,
+      etas: [{ diff: 2, timestamp: iso(0), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+    },
+    {
+      route: '58', dir: 'out', rseq: 1, sseq: 8,
+      etas: [{ diff: 4, timestamp: iso(120), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+    }
+  ];
+  const ds = MB.parseSweepResults(results, { nowMs: base });
+  assert.equal(ds.buses.length, 1);
+  const b = ds.buses[0];
+  assert.equal(b.firstSeq, 5);
+  assert.ok(b.pos >= 3 && b.pos < 4, `b.pos must stay anchored between seq 4-5 (base 3), got ${b.pos}`);
+  assert.equal(b.observations.length, 2);
+  assert.equal(b.observations[1].seq, 8);
+
+  // Target stop index 7 => seq 8: exact live observation diff used directly
+  const arrExact = MB.getStopArrivals(ds, '58', 'out', 7);
+  assert.equal(arrExact.length, 1);
+  assert.equal(arrExact[0].role, 'direct');
+  assert.equal(arrExact[0].sortMin, 4, 'Exact live observation diff must be used directly');
+
+  // Target stop index 9 => seq 10: anchor from seq 8 (index 7) + baseline segs 7..8 (0.6 + 0.6)
+  const arrAnchored = MB.getStopArrivals(ds, '58', 'out', 9);
+  assert.equal(arrAnchored.length, 1);
+  assert.ok(Math.abs(arrAnchored[0].sortMin - 5.2) < 1e-9, `anchored ETA should be 5.2, got ${arrAnchored[0].sortMin}`);
+});
+
+test('parseSweepResults rejects null and empty diff values without fabricating ghost buses', () => {
+  const MB = loadDataModule();
+  const base = Date.parse('2026-12-27T18:25:15+08:00');
+  const ts = new Date(base).toISOString();
+  const results = [
+    {
+      route: '58', dir: 'out', rseq: 1, sseq: 5,
+      etas: [
+        { diff: null, timestamp: ts, remarks_en: null, remarks_tc: null, remarks_sc: null },
+        { diff: '', timestamp: ts, remarks_en: null, remarks_tc: null, remarks_sc: null }
+      ]
+    }
+  ];
+  const ds = MB.parseSweepResults(results, { nowMs: base });
+  assert.equal(ds.buses.length, 0, 'null/empty diff must not coerce to 0-min phantom buses');
+});
+
+test('Cross-poll stuck bus lowers confidence in evaluateBusForStop and warns in getRouteAlert', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-27T18:25:00+08:00');
+  const mk = (ts, diff) => [{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [{ diff, timestamp: new Date(ts + diff * 60000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+  }];
+  const prev = MB.parseSweepResults(mk(t0, 2), { nowMs: t0 });
+  const curr = MB.parseSweepResults(mk(t0 + 50000, 2), { nowMs: t0 + 50000, prevDataset: prev });
+  assert.equal(curr.buses.length, 1);
+  const b = curr.buses[0];
+  assert.equal(b.stalled, true);
+  assert.equal(b.slow, true);
+
+  const ev = MB.evaluateBusForStop(b, '58', 'out', 5);
+  assert.ok(ev);
+  assert.equal(ev.role, 'direct');
+  assert.equal(ev.conf, 'med');
+  assert.match(ev.confLabel, /Stuck/);
+  assert.match(ev.why, /stuck in traffic/i);
+  assert.match(ev.why, /ETA has not dropped/i);
+
+  const al = MB.getRouteAlert(curr, '58', 'out', 5);
+  assert.equal(al.kind, 'warn');
+  assert.match(al.title, /stuck in traffic/i);
+  assert.ok(al.shortBody && al.shortBody.length > 5);
+  assert.notEqual(al.title, 'Running normally');
+
+  const evTurn = MB.evaluateBusForStop(b, '58', 'in', 0);
+  assert.ok(evTurn);
+  assert.equal(evTurn.role, 'turnaround');
+  assert.equal(evTurn.conf, 'low');
+  assert.match(evTurn.confLabel, /Stuck/);
+  assert.match(evTurn.why, /stuck in traffic/i);
+});
+
+test('#gmaps_key hash import strips hash, keeps modal closed when key exists, and normalizes stops', () => {
+  const imported = loadAppModule({ search: '', hash: '#gmaps_key=TEST_KEY_123' });
+  assert.equal(imported.store.get('mb_gmaps_key'), 'TEST_KEY_123');
+  assert.equal(imported.store.get('mb_map_provider'), 'google');
+  assert.equal(imported.MB.state.mapProvider, 'google');
+  assert.equal(imported.MB.state.showGmapsModal, false, 'Modal must stay closed when a key is imported');
+  assert.equal(imported.getReplacedUrl(), '/', 'Hash must be stripped from address bar');
+  imported.MB.setMapProvider('esri', { skipRender: true });
+  imported.MB.setMapProvider('google', { skipRender: true });
+  assert.equal(imported.MB.state.showGmapsModal, false, 'Saved key must prevent modal auto-open');
+
+  const noKey = loadAppModule({ search: '?gmaps=1', hash: '' });
+  assert.equal(noKey.MB.state.showGmapsModal, true, 'Only ?gmaps=1 opens modal on initial boot');
+  noKey.MB.setMapProvider('google', { skipRender: true });
+  assert.equal(noKey.MB.state.showGmapsModal, true, 'Without a key, selecting Google opens modal');
+  noKey.MB.setGoogleMapsKey('SAVED_KEY');
+  noKey.MB.setMapProvider('google', { skipRender: true });
+  assert.equal(noKey.MB.state.showGmapsModal, false, 'Once a key exists, selecting Google keeps modal closed');
+
+  const MB = imported.MB;
+  const normIn = MB.normalizeStop('58', 'out', 13);
+  assert.equal(normIn.route, '58');
+  assert.equal(normIn.dir, 'in');
+  assert.equal(normIn.idx, 0);
+  const normOut = MB.normalizeStop('69X', 'in', 7);
+  assert.equal(normOut.route, '69X');
+  assert.equal(normOut.dir, 'out');
+  assert.equal(normOut.idx, 0);
+  const normBad = MB.normalizeStop('bogus', 'weird', -5);
+  assert.equal(normBad.route, '58');
+  assert.equal(normBad.dir, 'out');
+  assert.equal(normBad.idx, 0);
+
+  assert.equal(MB.canFlipDirection({ route: '58', dir: 'out', idx: 0 }), false, 'Terminus maps to opposite terminus');
+  assert.equal(MB.canFlipDirection({ route: '58', dir: 'out', idx: 4 }), true, 'Mid-route stop has a flippable opposite stop');
+});
+
+test('fetchLiveDataset sweeps all 47 stops, merges best-effort traffic XML, and rejects on HTTP errors', async () => {
+  const MB = loadDataModule();
+  const now = Date.parse('2026-12-28T08:30:00+08:00');
+  const xml = `<traffic><date>2026-12-28</date><time>08:30:00</time>
+    <segment><valid>Y</valid><speed>40</speed></segment>
+    <segment><valid>Y</valid><speed>20</speed></segment>
+    <segment><valid>N</valid><speed>99</speed></segment></traffic>`;
+  const etaUrls = [];
+  let trafficCalls = 0;
+  const fetchFn = async (url) => {
+    if (url.includes('traffic-detectors')) {
+      trafficCalls++;
+      return { ok: true, status: 200, text: async () => xml };
+    }
+    etaUrls.push(url);
+    const m = url.match(/\/eta\/route-stop\/(\d+)\/(\d+)\/(\d+)$/);
+    assert.ok(m, `unexpected URL ${url}`);
+    const sseq = Number(m[3]);
+    const etas = sseq === 3
+      ? [{ diff: 2, timestamp: new Date(now + 120000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+      : [];
+    return { ok: true, status: 200, json: async () => ({ data: { eta: etas } }) };
+  };
+  const ds = await MB.fetchLiveDataset({ fetch: fetchFn, nowMs: now });
+  assert.equal(etaUrls.length, 47, 'Must poll all 47 stop URLs');
+  assert.equal(new Set(etaUrls).size, 47, 'Stop URLs must be unique');
+  assert.equal(trafficCalls, 1, 'Must request traffic XML once');
+  assert.equal(ds.isLive, true);
+  assert.equal(ds.polledMs, now);
+  assert.equal(ds.buses.length, 4, 'One GPS bus per lane from seq 3 observations');
+  assert.equal(ds.trafficSummary.date, '2026-12-28');
+  assert.equal(ds.trafficSummary.time, '08:30:00');
+  assert.equal(ds.trafficSummary.avgKmh, 30);
+  assert.equal(ds.trafficSummary.validCount, 2);
+
+  // Traffic failure is best-effort: sweep still resolves with trafficSummary null
+  const noTraffic = async (url) => {
+    if (url.includes('traffic-detectors')) return { ok: false, status: 503, text: async () => '' };
+    return { ok: true, status: 200, json: async () => ({ data: { eta: [] } }) };
+  };
+  const ds2 = await MB.fetchLiveDataset({ fetch: noTraffic, nowMs: now });
+  assert.equal(ds2.trafficSummary, null);
+  assert.equal(ds2.buses.length, 0);
+
+  // HTTP error on any stop URL rejects the sweep
+  const badFetch = async (url) => {
+    if (url.includes('traffic-detectors')) return { ok: false, status: 503, text: async () => '' };
+    if (url.endsWith('/2000511/1/5')) return { ok: false, status: 503, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ data: { eta: [] } }) };
+  };
+  await assert.rejects(
+    () => MB.fetchLiveDataset({ fetch: badFetch, nowMs: now }),
+    /HTTP 503/
+  );
+});
+
+test('parseTrafficXml parses valid segments and ignores invalid or negative speeds', () => {
+  const MB = loadDataModule();
+  assert.equal(MB.parseTrafficXml(''), null);
+  assert.equal(MB.parseTrafficXml(null), null);
+  assert.equal(MB.parseTrafficXml('<traffic><segment><valid>N</valid><speed>50</speed></segment></traffic>'), null);
+
+  const parsed = MB.parseTrafficXml(`<traffic>
+    <date>2026-12-28</date><time>08:30:00</time>
+    <segment><valid>Y</valid><speed>40</speed></segment>
+    <segment><speed>20</speed></segment>
+    <segment><valid>Y</valid><speed>-5</speed></segment>
+    <segment><valid>N</valid><speed>99</speed></segment>
+  </traffic>`);
+  assert.equal(parsed.date, '2026-12-28');
+  assert.equal(parsed.time, '08:30:00');
+  assert.equal(parsed.avgKmh, 30);
+  assert.equal(parsed.validCount, 2);
+});
+
+test('Multi-bus cross-stop association uses baseline segment time (no swap or false slow zone)', () => {
+  const MB = loadDataModule();
+  const base = Date.parse('2026-12-28T08:30:00+08:00');
+  const iso = (sec) => new Date(base + sec * 1000).toISOString();
+  const met = (diff, sec) => ({ diff, timestamp: iso(sec), remarks_en: null, remarks_tc: null, remarks_sc: null });
+  // 58_out seq2 -> seq4 baseline is SEG_MIN[1]+SEG_MIN[2] = 1.1 + 3.0 = 4.1 min = 246s
+  const results = [
+    { route: '58', dir: 'out', rseq: 1, sseq: 2, etas: [met(6, 0), met(4, 150)] },
+    { route: '58', dir: 'out', rseq: 1, sseq: 4, etas: [met(1, 350), met(2, 390)] }
+  ];
+  const ds = MB.parseSweepResults(results, { nowMs: base });
+  assert.equal(ds.buses.length, 2);
+  const busA = ds.buses.find(b => b.firstTs === base);
+  const busB = ds.buses.find(b => b.firstTs === base + 150000);
+  assert.ok(busA && busB, 'Both buses must be materialized');
+  // Row at 350s matches Bus B (dt=200s, err 46s) not Bus A (dt=350s, err 104s)
+  assert.equal(busB.observations[1].ts, base + 350000, 'Bus B must match the 350s arrival');
+  assert.equal(busA.observations[1].ts, base + 390000, 'Bus A must match the 390s arrival');
+  assert.equal(ds.slowZones.length, 0, 'Neither cross-stop delta exceeds the slow-zone threshold');
+});
+
+test('Leading bus departing does not flag trailing bus moving 4->3 as stalled', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-28T08:30:00+08:00');
+  const met = (diff, ms) => ({ diff, timestamp: new Date(ms).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null });
+  const prev = MB.parseSweepResults([{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [met(1, t0 + 60000), met(4, t0 + 240000)]
+  }], { nowMs: t0 });
+  assert.equal(prev.buses.length, 2);
+  // Bus A (diff=1) has departed; Bus B moves 4 -> 3 at the same stop
+  const curr = MB.parseSweepResults([{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [met(3, t0 + 50000 + 180000)]
+  }], { nowMs: t0 + 50000, prevDataset: prev });
+  assert.equal(curr.buses.length, 1);
+  assert.equal(curr.buses[0].stalled, false, 'Trailing bus 4->3 must not inherit Bus A stall');
+  assert.equal(curr.buses[0].slow, false);
+});
+
+test('Rolling pollHistory keeps stuck detection continuous across 3+ polls without flicker', () => {
+  const MB = loadDataModule();
+  const App = loadAppModule().MB;
+  const t0 = Date.parse('2026-12-28T08:30:00+08:00');
+  const mk = (pollMs, diff) => [{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [{ diff, timestamp: new Date(pollMs + diff * 60000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+  }];
+  const d0 = MB.parseSweepResults(mk(t0, 4), { nowMs: t0 });
+  const d25 = MB.parseSweepResults(mk(t0 + 25000, 4), { nowMs: t0 + 25000 });
+  assert.equal(App.pickStuckBaseline([d0, d25], t0 + 25000), d0, 'Falls back to oldest snapshot before 35s');
+  assert.equal(App.pickStuckBaseline([], t0), null);
+
+  const base50 = App.pickStuckBaseline([d0, d25], t0 + 50000);
+  assert.equal(base50, d0, 'At t=50s newest snapshot >=35s old is t=0');
+  const d50 = MB.parseSweepResults(mk(t0 + 50000, 4), { nowMs: t0 + 50000, prevDataset: base50 });
+  assert.equal(d50.buses[0].stalled, true, 'Stuck detected at t=50s');
+
+  const base75 = App.pickStuckBaseline([d0, d25, d50], t0 + 75000);
+  assert.equal(base75, d25, 'At t=75s newest snapshot >=35s old is t=25s');
+  const d75 = MB.parseSweepResults(mk(t0 + 75000, 4), { nowMs: t0 + 75000, prevDataset: base75 });
+  assert.equal(d75.buses[0].stalled, true, 'Stuck stays detected at t=75s without flicker');
+});
+
+test('Stuck-bus baseline expires after 180s so post-background polls never flag unrelated new buses', () => {
+  const MB = loadDataModule();
+  const App = loadAppModule().MB;
+  const t0 = Date.parse('2026-12-28T08:30:00+08:00');
+  const mk = (pollMs, diff) => [{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [{ diff, timestamp: new Date(pollMs + diff * 60000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+  }];
+  const oldSnap = MB.parseSweepResults(mk(t0, 4), { nowMs: t0 });
+  const t600 = t0 + 600000;
+  assert.equal(App.pickStuckBaseline([oldSnap], t600), null, 'Snapshots older than 180s must expire');
+  const resumed = MB.parseSweepResults(mk(t600, 4), { nowMs: t600, prevDataset: oldSnap });
+  assert.equal(resumed.buses.length, 1);
+  assert.equal(resumed.buses[0].stalled, false, 'New bus 10min later must not inherit stale stall flag');
+  assert.equal(resumed.buses[0].slow, false, 'New bus 10min later must not inherit stale slow flag');
+});
+
+test('updateStale renders in-view stale banner at 90s and skips redundant renders', () => {
+  const { MB, document: doc, window: win } = loadAppModule();
+  win.MBViewMyExpanded = { render: () => '<div class="me-stale-note">stale</div>' };
+  MB.state.dataset = { polledMs: Date.now() - 91000, polledAt: 'Live · old', buses: [], slowZones: [] };
+  MB.state.stale = false;
+  doc.__queryCount = 0;
+  MB.updateStale();
+  assert.equal(MB.state.stale, true);
+  assert.ok(doc.__queryCount > 0, 'updateStale must call render() when stale flips on');
+  assert.ok(doc.__stage.innerHTML.includes('me-stale-note'), 'Stale banner must be rendered in view');
+  const after = doc.__queryCount;
+  MB.updateStale();
+  assert.equal(doc.__queryCount, after, 'Unchanged stale state must not re-render');
+});
+
+test('Bunching does not false-positive across unrelated stops with identical firstTs', () => {
+  const MB = loadDataModule();
+  const base = Date.parse('2026-12-28T08:30:00+08:00');
+  const ts = new Date(base).toISOString();
+  const met = (diff) => ({ diff, timestamp: ts, remarks_en: null, remarks_tc: null, remarks_sc: null });
+  const ds = MB.parseSweepResults([
+    { route: '69X', dir: 'out', rseq: 1, sseq: 3, etas: [met(1)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 11, etas: [met(1)] }
+  ], { nowMs: base });
+  const out69 = ds.buses.filter(b => b.route === '69X' && b.dir === 'out');
+  assert.equal(out69.length, 2);
+  assert.ok(out69.every(b => b.bunched === false), 'Buses far apart at different stops must not be bunched');
+
+  const iso = (sec) => new Date(base + sec * 1000).toISOString();
+  const same = MB.parseSweepResults([{
+    route: '58', dir: 'in', rseq: 2, sseq: 6,
+    etas: [
+      { diff: 0, timestamp: iso(27), remarks_en: null, remarks_tc: null, remarks_sc: null },
+      { diff: 1, timestamp: iso(55), remarks_en: null, remarks_tc: null, remarks_sc: null }
+    ]
+  }], { nowMs: base });
+  const in58 = same.buses.filter(b => b.route === '58' && b.dir === 'in');
+  assert.equal(in58.length, 2);
+  assert.ok(in58.every(b => b.bunched === true), 'Buses at the same stop <=90s apart must be bunched');
+});
+
+test('Bunching detects buses straddling a long segment with a short true gap and rejects a long gap', () => {
+  const MB = loadDataModule();
+  const base = Date.parse('2026-12-28T08:30:00+08:00');
+  const ts = new Date(base).toISOString();
+  const met = (diff) => ({ diff, timestamp: ts, remarks_en: null, remarks_tc: null, remarks_sc: null });
+  // 69X_2: SEG_MIN[3]=0.7 (idx 3->4), SEG_MIN[4]=3.4 (idx 4->5)
+  // seq5 diff=0 => pos 3.88; seq6 diff=3 => pos 4.12; gap ~0.49 min (~30s), no shared stop
+  const close = MB.parseSweepResults([
+    { route: '69X', dir: 'in', rseq: 2, sseq: 5, etas: [met(0)] },
+    { route: '69X', dir: 'in', rseq: 2, sseq: 6, etas: [met(3)] }
+  ], { nowMs: base });
+  const closeIn = close.buses.filter(b => b.route === '69X' && b.dir === 'in');
+  assert.equal(closeIn.length, 2, 'Expected two distinct buses');
+  assert.ok(closeIn.every(b => b.bunched === true), 'Straddling a 3.4-min segment with ~30s gap must be bunched');
+
+  // Same straddle but seq6 diff=0.95 => pos 4.7206; hi-lo=0.84 < 0.85, gap ~2.53 min > 1.5
+  const far = MB.parseSweepResults([
+    { route: '69X', dir: 'in', rseq: 2, sseq: 5, etas: [met(0)] },
+    { route: '69X', dir: 'in', rseq: 2, sseq: 6, etas: [met(0.95)] }
+  ], { nowMs: base });
+  const farIn = far.buses.filter(b => b.route === '69X' && b.dir === 'in');
+  assert.equal(farIn.length, 2, 'Expected two distinct buses');
+  assert.ok(farIn.every(b => b.bunched === false), 'Straddling a long segment with >1.5 min gap must not be bunched');
+});
+
+test('Constant firstTs across polls does not flag a normally moving bus as stuck', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-28T08:30:00+08:00');
+  const mk = (pollMs, diff, etaOffsetMs) => [{
+    route: '58', dir: 'out', rseq: 1, sseq: 5,
+    etas: [{ diff, timestamp: new Date(pollMs + etaOffsetMs).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null }]
+  }];
+  // 2m55s at t0, then 2m05s at t0+50s => identical absolute arrival timestamp, unchanged diff 2
+  const prev = MB.parseSweepResults(mk(t0, 2, 175000), { nowMs: t0 });
+  const curr = MB.parseSweepResults(mk(t0 + 50000, 2, 125000), { nowMs: t0 + 50000, prevDataset: prev });
+  assert.equal(curr.buses.length, 1);
+  assert.equal(curr.buses[0].firstTs, prev.buses[0].firstTs, 'Test setup: arrival timestamps must be identical');
+  assert.equal(curr.buses[0].stalled, false, 'Zero arrival slip must not be treated as stuck');
+  assert.equal(curr.buses[0].slow, false);
+});
+
+test('Route 58 inbound home stop does not inherit outbound homeTimetableClaim', () => {
+  const MB = loadDataModule();
+  const ds = {
+    polledAt: 'Live · 19:00 HKT', isLive: true, ignoredScheduledHome: 1, slowZones: [],
+    homeTimetableClaim: { '58': 6, '58_1': 6 },
+    buses: [
+      { id: '58-out-1', route: '58', dir: 'out', pos: 8, bunched: false, slow: false, stalled: false, where: '', raw: '' },
+      { id: '58-in-1', route: '58', dir: 'in', pos: 8, bunched: false, slow: false, stalled: false, where: '', raw: '' }
+    ]
+  };
+  const inbound = MB.getRouteAlert(ds, '58', 'in', 7);
+  assert.equal(inbound.kind, 'warn');
+  assert.ok(!/Timetable claims/i.test(inbound.title), 'Inbound 58_2 must not leak outbound 58_1 timetable claim');
+  const outbound = MB.getRouteAlert(ds, '58', 'out', 4);
+  assert.match(outbound.title, /Timetable claims 6 min/i, 'Outbound 58 fallback claim must keep working');
+});

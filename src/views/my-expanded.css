@@ -1,0 +1,308 @@
+/* View 1: My Stop — Clean Expanded View */
+.me-wrap {
+  height: 100%;
+  overflow-y: auto;
+  padding: 26px 28px 36px;
+}
+.me-container {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.me-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.me-title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink-1);
+}
+.me-sub {
+  font-size: 13px;
+  color: var(--ink-2);
+  margin-top: 3px;
+}
+.me-trust-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  box-shadow: var(--shadow-xs);
+}
+.me-trust-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #10b981;
+}
+.me-trust-dot.demo {
+  background: #6366f1;
+}
+.me-trust-dot.stale {
+  background: #d97706;
+}
+
+/* Gentle amber staleness note */
+.me-stale-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  background: #fffbeb;
+  border: 1px solid var(--c-med-bd);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: #92400e;
+}
+.me-stale-ico {
+  width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 800; margin-top: 1px;
+  background: #fef3c7; color: #b45309;
+}
+
+.me-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.me-route-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px 20px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.me-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.me-route-id {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.me-route-id .route-pill {
+  font-size: 17px;
+  padding: 6px 12px;
+}
+.me-dest {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.me-stop-note {
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-top: 2px;
+}
+
+.me-bus-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.me-bus-item {
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.me-bus-item:hover {
+  background: #f1f5f9;
+  border-color: var(--border-strong);
+}
+.me-bus-item.selected {
+  background: var(--c-home-soft);
+  border-color: var(--c-home-bd);
+  box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.08);
+}
+.me-bus-item.warn-tint {
+  background: #fffcf7;
+  border-color: var(--c-lo-bd);
+}
+.me-bus-item.warn-tint:hover {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+.me-bus-item.selected.warn-tint {
+  background: var(--c-home-soft);
+  border-color: var(--c-home-bd);
+}
+
+.me-bus-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+.me-eta-col {
+  width: 124px;
+  flex-shrink: 0;
+}
+.me-eta-val {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.me-eta-val.high { color: var(--c-hi); }
+.me-eta-val.med  { color: var(--c-med); }
+.me-eta-val.low  { color: var(--c-lo); }
+
+.me-eta-kind {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+  margin-top: 3px;
+}
+.me-bus-info {
+  flex: 1;
+  min-width: 0;
+}
+.me-bus-where {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+  line-height: 1.35;
+}
+.me-bus-why {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+.me-badge-col {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.me-chev {
+  font-size: 12px;
+  color: var(--ink-3);
+  transition: transform 0.15s ease;
+  line-height: 1;
+}
+.me-bus-item.selected .me-chev {
+  transform: rotate(180deg);
+  color: var(--c-home);
+}
+
+.me-detail-note {
+  flex: 1;
+  min-width: min(200px, 100%);
+}
+
+.me-bus-detail {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.12);
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.48;
+}
+.me-detail-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.me-detail-top .optin-btn {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 11px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.me-detail-top .optin-btn:hover {
+  background: var(--surface-3);
+  color: var(--ink-1);
+}
+
+.me-empty {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+.me-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* Narrow desktop / tablet: single-column route cards */
+@media (max-width: 1024px) {
+  .me-cols { grid-template-columns: 1fr; gap: 14px; }
+}
+
+/* Mobile: 2-row grid per bus row (ETA + badge, then info full width) */
+@media (max-width: 640px) {
+  .me-wrap { padding: 14px 14px 44px; }
+  .me-title { font-size: 21px; }
+  .me-route-card { padding: 14px 14px 15px; gap: 11px; }
+  .me-bus-main {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "eta badge"
+      "info info";
+    gap: 6px 10px;
+  }
+  .me-eta-col {
+    grid-area: eta;
+    width: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .me-eta-val { font-size: 19px; }
+  .me-eta-kind { margin-top: 0; white-space: nowrap; }
+  .me-badge-col { grid-area: badge; align-self: start; }
+  .me-bus-info { grid-area: info; }
+  .me-bus-item { padding: 12px 12px; }
+  .me-detail-top .optin-btn {
+    min-height: 40px;
+    padding: 9px 13px;
+  }
+  .me-trust-pill {
+    padding: 7px 13px;
+  }
+}

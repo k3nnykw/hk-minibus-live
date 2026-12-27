@@ -1,0 +1,808 @@
+/* Pure-GPS Minibus Engine — real HK eGMB stops, OSRM polylines, bus inference & live fetcher */
+window.MBData = (() => {
+  'use strict';
+
+  const STOPS = {
+    '69X_1': [
+      { seq: 1, id: 20003337, lat: 22.26191, lon: 114.13015, name: 'Cyberport Terminus', short: 'Cyberport' },
+      { seq: 2, id: 20007719, lat: 22.26096, lon: 114.13142, name: 'Info Crescent', short: 'Info Cres' },
+      { seq: 3, id: 20002491, lat: 22.25986, lon: 114.13255, name: 'Cyberport 3', short: 'Cyberport 3' },
+      { seq: 4, id: 20002492, lat: 22.25668, lon: 114.13280, name: 'Cyberport Rd (Phase 2)', short: 'Phase 2', home: true },
+      { seq: 5, id: 20004115, lat: 22.25474, lon: 114.13364, name: 'Bel-Air on the Peak', short: 'Bel-Air Peak' },
+      { seq: 6, id: 20002493, lat: 22.25417, lon: 114.13754, name: 'Victoria Rd (Dept. of Health)', short: 'Victoria Rd' },
+      { seq: 7, id: 20000369, lat: 22.24973, lon: 114.14785, name: 'Shek Pai Wan Rd (Man King)', short: 'Man King' },
+      { seq: 8, id: 20007449, lat: 22.24906, lon: 114.14901, name: 'Tin Wan', short: 'Tin Wan' },
+      { seq: 9, id: 20002494, lat: 22.24740, lon: 114.15532, name: 'Aberdeen Terminus', short: 'Aberdeen' },
+      { seq: 10, id: 20002495, lat: 22.24997, lon: 114.17565, name: 'Aberdeen Tunnel Toll', short: 'Tunnel Toll' },
+      { seq: 11, id: 20000048, lat: 22.27574, lon: 114.18002, name: 'Morrison Hill Rd', short: 'Morrison Hill' },
+      { seq: 12, id: 20000049, lat: 22.27704, lon: 114.18012, name: '32 Morrison Hill', short: '32 Morrison' },
+      { seq: 13, id: 20000021, lat: 22.27995, lon: 114.18080, name: 'Lockhart Rd (Wan Chai)', short: 'Wan Chai' },
+      { seq: 14, id: 20006944, lat: 22.28070, lon: 114.18349, name: 'Causeway Bay (Cannon St)', short: 'Causeway Bay' }
+    ],
+    '69X_2': [
+      { seq: 1, id: 20006944, lat: 22.28070, lon: 114.18349, name: 'Causeway Bay (Cannon St)', short: 'Causeway Bay' },
+      { seq: 2, id: 20000361, lat: 22.24757, lon: 114.15932, name: 'Ocean Court (Aberdeen)', short: 'Ocean Ct' },
+      { seq: 3, id: 20000169, lat: 22.24695, lon: 114.15587, name: 'Aberdeen Promenade', short: 'Aberdeen' },
+      { seq: 4, id: 20000328, lat: 22.24789, lon: 114.15267, name: 'Jumbo Pier', short: 'Jumbo Pier' },
+      { seq: 5, id: 20000329, lat: 22.24861, lon: 114.14821, name: 'Tin Wan', short: 'Tin Wan' },
+      { seq: 6, id: 20004118, lat: 22.25483, lon: 114.13377, name: 'Bel-Air on the Peak', short: 'Bel-Air Peak' },
+      { seq: 7, id: 20003338, lat: 22.25822, lon: 114.13292, name: 'Bel-Air Phase 1', short: 'Bel-Air Ph1' },
+      { seq: 8, id: 20003337, lat: 22.26191, lon: 114.13015, name: 'Cyberport Terminus', short: 'Cyberport' }
+    ],
+    '58_1': [
+      { seq: 1, id: 20000326, lat: 22.24776, lon: 114.15558, name: 'Aberdeen (Wu Nam St)', short: 'Aberdeen' },
+      { seq: 2, id: 20000328, lat: 22.24789, lon: 114.15267, name: 'Fish Market', short: 'Fish Market' },
+      { seq: 3, id: 20000329, lat: 22.24861, lon: 114.14821, name: 'Tin Wan', short: 'Tin Wan' },
+      { seq: 4, id: 20004118, lat: 22.25483, lon: 114.13377, name: 'Bel-Air on the Peak', short: 'Bel-Air Peak' },
+      { seq: 5, id: 20009799, lat: 22.25626, lon: 114.13253, name: 'Cyberport Rd (Phase 2)', short: 'Phase 2', home: true },
+      { seq: 6, id: 20003338, lat: 22.25822, lon: 114.13292, name: 'Cyberport Rd (Phase 1)', short: 'Phase 1' },
+      { seq: 7, id: 20004557, lat: 22.26136, lon: 114.12977, name: 'Cyberport Arcade', short: 'Cyberport' },
+      { seq: 8, id: 20000331, lat: 22.26980, lon: 114.12374, name: 'Sha Wan Dr', short: 'Sha Wan' },
+      { seq: 9, id: 20000349, lat: 22.27115, lon: 114.12389, name: 'DKCH Hospital', short: 'DKCH' },
+      { seq: 10, id: 20009766, lat: 22.27186, lon: 114.12502, name: 'FYK Hospital', short: 'FYK Hosp' },
+      { seq: 11, id: 20000332, lat: 22.27288, lon: 114.12548, name: 'West Island School', short: 'West Island' },
+      { seq: 12, id: 20006905, lat: 22.27416, lon: 114.11835, name: 'Mount Davis', short: 'Mt Davis' },
+      { seq: 13, id: 20007022, lat: 22.28305, lon: 114.12657, name: 'Catchick St', short: 'Catchick St' },
+      { seq: 14, id: 20009733, lat: 22.28136, lon: 114.12893, name: 'Kennedy Town MTR', short: 'Kennedy Town' }
+    ],
+    '58_2': [
+      { seq: 1, id: 20009733, lat: 22.28136, lon: 114.12893, name: 'Kennedy Town MTR', short: 'Kennedy Town' },
+      { seq: 2, id: 20000334, lat: 22.27323, lon: 114.12644, name: 'Opp. West Island Sch', short: 'West Island' },
+      { seq: 3, id: 20009766, lat: 22.27186, lon: 114.12502, name: 'FYK Hospital', short: 'FYK Hosp' },
+      { seq: 4, id: 20004594, lat: 22.26979, lon: 114.12388, name: 'Sha Wan Dr', short: 'Sha Wan' },
+      { seq: 5, id: 20009736, lat: 22.26147, lon: 114.13024, name: 'Cyberport Arcade', short: 'Cyberport' },
+      { seq: 6, id: 20007719, lat: 22.26096, lon: 114.13142, name: 'Info Crescent', short: 'Info Cres' },
+      { seq: 7, id: 20002491, lat: 22.25986, lon: 114.13255, name: 'Cyberport 3', short: 'Cyberport 3' },
+      { seq: 8, id: 20002492, lat: 22.25668, lon: 114.13280, name: 'Cyberport Rd (Phase 2)', short: 'Phase 2', home: true },
+      { seq: 9, id: 20004115, lat: 22.25474, lon: 114.13364, name: 'Bel-Air on the Peak', short: 'Bel-Air Peak' },
+      { seq: 10, id: 20000091, lat: 22.24936, lon: 114.14856, name: 'Tin Wan', short: 'Tin Wan' },
+      { seq: 11, id: 20000326, lat: 22.24776, lon: 114.15558, name: 'Aberdeen (Wu Nam St)', short: 'Aberdeen' }
+    ]
+  };
+
+  // Real road-snapped Hong Kong polylines fetched from OSRM (lat, lon)
+  const ROAD_GEOM = {
+    '69X_1': [[22.26156,114.13008],[22.26089,114.13135],[22.25981,114.13246],[22.25825,114.133],[22.2567,114.13272],[22.25368,114.13196],[22.25295,114.13235],[22.25282,114.13299],[22.25315,114.13357],[22.25474,114.13371],[22.25637,114.13372],[22.25678,114.13417],[22.25635,114.13448],[22.2559,114.13563],[22.25502,114.13616],[22.25409,114.13748],[22.2534,114.13841],[22.2537,114.13921],[22.25287,114.14014],[22.25184,114.14098],[22.25002,114.14157],[22.24944,114.14233],[22.24915,114.14347],[22.2494,114.14608],[22.24979,114.14714],[22.24967,114.14783],[22.24901,114.14897],[22.24744,114.15534],[22.24698,114.15692],[22.24865,114.16157],[22.24847,114.16583],[22.25012,114.16933],[22.25053,114.17086],[22.24991,114.17566],[22.2503,114.17691],[22.25101,114.17767],[22.25492,114.17977],[22.27003,114.18042],[22.27413,114.17931],[22.2757,114.1801],[22.27705,114.18017],[22.28011,114.17915],[22.27942,114.17957],[22.27989,114.18083],[22.28064,114.18349]],
+    '69X_2': [[22.28064,114.18349],[22.28146,114.18366],[22.28198,114.18323],[22.28094,114.18078],[22.27925,114.1813],[22.27673,114.18116],[22.27427,114.17951],[22.26945,114.18081],[22.25531,114.18022],[22.25285,114.17927],[22.25061,114.17754],[22.24995,114.17642],[22.24985,114.17459],[22.25039,114.17075],[22.24826,114.16578],[22.24856,114.16174],[22.24762,114.1593],[22.24688,114.15713],[22.24702,114.1559],[22.24798,114.15269],[22.24865,114.14822],[22.24925,114.14539],[22.24908,114.14316],[22.24954,114.14194],[22.25238,114.14051],[22.25347,114.13918],[22.25352,114.13815],[22.25502,114.13616],[22.2559,114.13563],[22.25671,114.13421],[22.25625,114.13371],[22.25483,114.13371],[22.25315,114.13357],[22.25282,114.13299],[22.25295,114.13235],[22.25377,114.13197],[22.25823,114.133],[22.26011,114.13226],[22.26105,114.13114],[22.26148,114.12971],[22.26156,114.13008]],
+    '58_1': [[22.24776,114.15566],[22.24926,114.15561],[22.24924,114.15522],[22.24954,114.1552],[22.24928,114.15569],[22.24731,114.15577],[22.24684,114.15551],[22.24677,114.15498],[22.24759,114.15404],[22.24798,114.15269],[22.24865,114.14822],[22.24925,114.14539],[22.24908,114.14316],[22.24954,114.14194],[22.25238,114.14051],[22.25347,114.13918],[22.25352,114.13815],[22.25502,114.13616],[22.2559,114.13563],[22.25671,114.13421],[22.25625,114.13371],[22.25483,114.13371],[22.25315,114.13357],[22.25282,114.13299],[22.25295,114.13235],[22.25368,114.13196],[22.25625,114.13258],[22.25823,114.133],[22.26036,114.13201],[22.2611,114.13103],[22.26132,114.12976],[22.262,114.12793],[22.2632,114.1265],[22.26609,114.12643],[22.26982,114.12378],[22.27062,114.12347],[22.27111,114.12392],[22.27183,114.12504],[22.27317,114.1269],[22.27294,114.12545],[22.27233,114.12368],[22.27209,114.12145],[22.27323,114.1192],[22.27418,114.11838],[22.27538,114.1176],[22.27704,114.11715],[22.27994,114.11823],[22.28092,114.11968],[22.28226,114.12589],[22.28291,114.12594],[22.28301,114.12658],[22.2833,114.12806],[22.2814,114.12842],[22.28136,114.12892]],
+    '58_2': [[22.28136,114.12892],[22.28113,114.12883],[22.28146,114.12817],[22.28128,114.12708],[22.28237,114.12686],[22.28092,114.11968],[22.27983,114.11814],[22.27723,114.11718],[22.27543,114.11758],[22.27421,114.11835],[22.27327,114.11914],[22.27285,114.12029],[22.2722,114.121],[22.27203,114.12191],[22.27231,114.12359],[22.27317,114.12644],[22.27317,114.1269],[22.27183,114.12504],[22.27088,114.12358],[22.26976,114.12381],[22.26609,114.12643],[22.2632,114.1265],[22.26181,114.12835],[22.26153,114.13026],[22.26089,114.13135],[22.25981,114.13246],[22.25825,114.133],[22.2567,114.13272],[22.25368,114.13196],[22.25295,114.13235],[22.25282,114.13299],[22.25315,114.13357],[22.25474,114.13371],[22.25637,114.13372],[22.25678,114.13417],[22.25635,114.13448],[22.2559,114.13563],[22.25502,114.13616],[22.25352,114.13815],[22.2534,114.13874],[22.2537,114.13921],[22.25297,114.14003],[22.25204,114.14088],[22.25019,114.14148],[22.24952,114.14215],[22.24915,114.14358],[22.2498,114.14721],[22.24931,114.14852],[22.2487,114.14953],[22.2476,114.15449],[22.24776,114.15566]]
+  };
+
+  // Baseline normal segment drive times (minutes), segment i connects stop index i -> i+1
+  const SEG_MIN = {
+    '69X_1': [0.5, 0.5, 0.5, 1.0, 1.8, 2.2, 0.6, 1.1, 2.5, 4.0, 0.7, 1.4, 2.0],
+    '69X_2': [7.0, 0.6, 0.7, 0.7, 3.4, 1.4, 1.5],
+    '58_1':  [0.9, 1.1, 3.0, 0.9, 0.7, 1.3, 2.2, 0.6, 0.6, 1.3, 1.3, 2.3, 2.0],
+    '58_2':  [3.8, 0.8, 1.0, 2.4, 0.5, 0.4, 0.6, 1.1, 2.3, 1.6]
+  };
+
+  // Lane definitions used by the live 47-stop sweep
+  const LANES = [
+    { route: '69X', dir: 'out', rseq: 1, rid: '2000511', count: 14 },
+    { route: '69X', dir: 'in',  rseq: 2, rid: '2000511', count: 8 },
+    { route: '58',  dir: 'out', rseq: 1, rid: '2002580', count: 14 },
+    { route: '58',  dir: 'in',  rseq: 2, rid: '2002580', count: 11 }
+  ];
+
+  // Home stops whose timetable "Scheduled" rows must be hidden and disclosed
+  function isHomeStop(route, rseq, sseq) {
+    return (route === '69X' && rseq === 1 && sseq === 4) ||
+           (route === '58'  && rseq === 1 && sseq === 5) ||
+           (route === '58'  && rseq === 2 && sseq === 8);
+  }
+
+  // Precompute monotonic nearest ROAD_GEOM vertex index for each stop
+  const STOP_GEOM_IDX = {};
+  Object.keys(STOPS).forEach(key => {
+    const stops = STOPS[key];
+    const geom = ROAD_GEOM[key];
+    const idxs = [];
+    let cursor = 0;
+    stops.forEach((s, si) => {
+      if (si === 0) { idxs.push(0); return; }
+      if (si === stops.length - 1) { idxs.push(geom.length - 1); return; }
+      let bestI = cursor, bestD = Infinity;
+      for (let gi = cursor; gi < geom.length; gi++) {
+        const d = Math.hypot(geom[gi][0] - s.lat, geom[gi][1] - s.lon);
+        if (d < bestD) { bestD = d; bestI = gi; }
+      }
+      idxs.push(bestI);
+      cursor = bestI;
+    });
+    STOP_GEOM_IDX[key] = idxs;
+  });
+
+  function laneKey(route, dir) {
+    return `${route}_${dir === 'out' ? '1' : '2'}`;
+  }
+
+  function hktHHMM(ms) {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+  }
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  // Straight-line trip minutes along baseline segments from fractional pos to target stop index
+  function driveMinutes(key, fromPos, toIdx) {
+    const segs = SEG_MIN[key];
+    if (!segs || fromPos >= toIdx) return 0;
+    const a = Math.max(0, fromPos);
+    const b = Math.min(segs.length, toIdx);
+    if (a >= b) return 0;
+    let sum = 0;
+    const start = Math.floor(a);
+    const end = Math.ceil(b);
+    for (let i = start; i < end; i++) {
+      sum += (segs[i] || 1.2) * (Math.min(b, i + 1) - Math.max(a, i));
+    }
+    return sum;
+  }
+
+  // Project a fractional 0-based stop index onto the road-snapped polyline by arc length
+  function busLatLon(bus) {
+    const key = laneKey(bus.route, bus.dir);
+    const stops = STOPS[key];
+    const geom = ROAD_GEOM[key];
+    const gIdxs = STOP_GEOM_IDX[key];
+    if (!stops || !geom) return [0, 0];
+    const clamped = clamp(Number(bus.pos) || 0, 0, stops.length - 1);
+    const s0 = Math.min(stops.length - 2, Math.floor(clamped));
+    const frac = clamped - s0;
+    const g0 = gIdxs[s0];
+    const g1 = gIdxs[s0 + 1];
+    if (g1 <= g0) {
+      return [
+        stops[s0].lat + (stops[s0 + 1].lat - stops[s0].lat) * frac,
+        stops[s0].lon + (stops[s0 + 1].lon - stops[s0].lon) * frac
+      ];
+    }
+    const segLens = [];
+    let totalLen = 0;
+    for (let k = g0; k < g1; k++) {
+      const len = Math.hypot(geom[k + 1][0] - geom[k][0], geom[k + 1][1] - geom[k][1]);
+      segLens.push(len);
+      totalLen += len;
+    }
+    let target = totalLen * frac;
+    for (let k = g0; k < g1; k++) {
+      const len = segLens[k - g0];
+      if (target <= len || k === g1 - 1) {
+        const u = len > 0 ? Math.min(1, target / len) : 0;
+        return [
+          geom[k][0] + (geom[k + 1][0] - geom[k][0]) * u,
+          geom[k][1] + (geom[k + 1][1] - geom[k][1]) * u
+        ];
+      }
+      target -= len;
+    }
+    return geom[g1];
+  }
+
+  function parseTrafficXml(xml) {
+    if (typeof xml !== 'string' || !xml) return null;
+    const dm = xml.match(/<date>([^<]*)<\/date>/i);
+    const tm = xml.match(/<time>([^<]*)<\/time>/i);
+    const date = dm ? dm[1].trim() : '';
+    const time = tm ? tm[1].trim() : '';
+    const segRe = /<segment>([\s\S]*?)<\/segment>/gi;
+    let m, sum = 0, validCount = 0;
+    while ((m = segRe.exec(xml))) {
+      const block = m[1];
+      const vm = block.match(/<valid>\s*([^<\s]+)\s*<\/valid>/i);
+      const valid = vm ? vm[1].trim().toUpperCase() : 'Y';
+      const sm = block.match(/<speed>\s*([^<\s]+)\s*<\/speed>/i);
+      const sp = sm ? parseFloat(sm[1]) : NaN;
+      if (valid === 'Y' && isFinite(sp) && sp >= 0) { sum += sp; validCount++; }
+    }
+    if (!validCount) return null;
+    return { date, time, avgKmh: Math.round((sum / validCount) * 10) / 10, validCount };
+  }
+
+  function hktTime(ms) {
+    return new Date(ms + 8 * 3600 * 1000).toISOString().slice(11, 19);
+  }
+
+  // Pure-GPS parser: discards timetable ghosts, infers physical buses, bunching, slow zones, stalled buses
+  function parseSweepResults(results, opts = {}) {
+    const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+    const list = Array.isArray(results) ? results : [];
+    const byLane = {};
+    let ignoredScheduledHome = 0;
+    const homeTimetableClaim = {};
+
+    for (const item of list) {
+      if (!item) continue;
+      const route = String(item.route);
+      const dir = item.dir || (Number(item.rseq) === 1 ? 'out' : 'in');
+      const rseq = Number(item.rseq) || (dir === 'out' ? 1 : 2);
+      const sseq = Number(item.sseq);
+      if (!Number.isFinite(sseq)) continue;
+      const key = `${route}_${rseq}`;
+      const bucket = byLane[key] || (byLane[key] = {});
+      const slot = bucket[sseq] || (bucket[sseq] = { gps: [] });
+      const etas = Array.isArray(item.etas) ? item.etas : [];
+      for (const e of etas) {
+        if (!e) continue;
+        if (e.diff == null || e.diff === '') continue;
+        // Strict timetable-ghost filter: ANY remarks field means NOT a live GPS bus
+        if (e.remarks_en || e.remarks_tc || e.remarks_sc) {
+          if (isHomeStop(route, rseq, sseq)) {
+            ignoredScheduledHome++;
+            const d = Number(e.diff);
+            if (homeTimetableClaim[key] == null && Number.isFinite(d)) {
+              homeTimetableClaim[key] = d;
+            }
+            if (rseq === 1 && homeTimetableClaim[route] == null && Number.isFinite(d)) {
+              homeTimetableClaim[route] = d;
+            }
+          }
+          continue;
+        }
+        const diff = Number(e.diff);
+        if (!Number.isFinite(diff) || diff < -1) continue;
+        const parsed = e.timestamp ? Date.parse(e.timestamp) : NaN;
+        const ts = Number.isFinite(parsed) ? parsed : nowMs + Math.max(0, diff) * 60000;
+        slot.gps.push({ diff, ts, timestamp: e.timestamp || '' });
+      }
+    }
+
+    const buses = [];
+    const slowZones = [];
+    const zoneKeys = new Set();
+
+    for (const lane of LANES) {
+      const key = laneKey(lane.route, lane.dir);
+      const bucket = byLane[key] || {};
+      for (const s in bucket) bucket[s].gps.sort((a, b) => a.ts - b.ts);
+
+      const active = [];
+      for (let s = 2; s <= lane.count; s++) {
+        const slot = bucket[s];
+        const cur = slot ? slot.gps : [];
+        if (!cur.length) continue;
+        const usedThisStop = new Set();
+        let newIdx = 0;
+
+        for (let ci = 0; ci < cur.length; ci++) {
+          const row = cur[ci];
+          // A physical bus already tracked at an earlier stop continues here when its
+          // arrival timestamp advanced by roughly the baseline segment drive time.
+          const candidates = [];
+          for (const b of active) {
+            if (usedThisStop.has(b) || b.lastSeq >= s) continue;
+            const expectedMs = driveMinutes(key, b.lastSeq - 1, s - 1) * 60000;
+            const dt = row.ts - b.lastTs;
+            if (dt < Math.max(10000, expectedMs * 0.4) || dt > Math.max(480000, expectedMs * 3.5)) continue;
+            candidates.push({ b, err: Math.abs(dt - expectedMs) });
+          }
+          if (candidates.length) {
+            candidates.sort((x, y) => (x.err - y.err) || (y.b.lastSeq - x.b.lastSeq));
+            const b = candidates[0].b;
+            usedThisStop.add(b);
+            b.lastSeq = s;
+            b.lastTs = row.ts;
+            b.latestDiff = row.diff;
+            b.observations.push({ seq: s, ts: row.ts, diff: row.diff });
+            // Keep b.pos anchored to firstSeq (where the bus is approaching the rider)
+          } else {
+            const base = s - 2;
+            const segMin = (SEG_MIN[key] && SEG_MIN[key][base]) || 3;
+            const frac = clamp(1 - row.diff / Math.max(segMin, 1.5), 0.12, 0.88);
+            let pos = base + frac - newIdx * 0.16;
+            pos = Math.max(base + 0.08, pos);
+            newIdx++;
+            active.push({
+              route: lane.route, dir: lane.dir,
+              firstSeq: s, firstDiff: row.diff, firstTs: row.ts,
+              lastSeq: s, lastTs: row.ts, latestDiff: row.diff, pos,
+              observations: [{ seq: s, ts: row.ts, diff: row.diff }]
+            });
+          }
+        }
+      }
+
+      // Live segment slowdown detection against baseline SEG_MIN
+      for (const b of active) {
+        const obs = b.observations;
+        for (let i = 1; i < obs.length; i++) {
+          const o0 = obs[i - 1], o1 = obs[i];
+          if (!(o1.seq > o0.seq)) continue;
+          const actualMin = (o1.ts - o0.ts) / 60000;
+          if (!(actualMin > 0)) continue;
+          let baselineMin = 0;
+          for (let seg = o0.seq - 1; seg <= o1.seq - 2; seg++) {
+            baselineMin += SEG_MIN[key][seg] != null ? SEG_MIN[key][seg] : 1.2;
+          }
+          if (!(baselineMin > 0)) continue;
+          const extraMin = actualMin - baselineMin;
+          if (actualMin > 1.65 * baselineMin && extraMin >= 1.5) {
+            const segStart = o0.seq - 1; // 0-based stop index
+            const segEnd = o1.seq - 1;
+            const zkey = `${lane.route}|${lane.dir}|${segStart}|${segEnd}`;
+            if (zoneKeys.has(zkey)) continue;
+            zoneKeys.add(zkey);
+            const stops = STOPS[key];
+            const geom = ROAD_GEOM[key];
+            const g0 = STOP_GEOM_IDX[key][segStart];
+            const g1 = STOP_GEOM_IDX[key][segEnd];
+            const coords = geom.slice(g0, g1 + 1);
+            const place = stops[segEnd] ? stops[segEnd].short : '';
+            const delayMin = Math.max(1, Math.round(extraMin));
+            slowZones.push({
+              route: lane.route, dir: lane.dir,
+              segStart, segEnd, place,
+              label: place ? `Slow traffic near ${place} (~${delayMin} min extra)` : `Slow traffic (~${delayMin} min extra)`,
+              coords
+            });
+          }
+        }
+      }
+
+      // Materialise bus records, farthest-along first
+      active.sort((a, b) => b.pos - a.pos);
+      const stops = STOPS[key];
+      active.forEach((b, idx) => {
+        const fromIdx = clamp(Math.floor(b.pos), 0, stops.length - 2);
+        const fromS = stops[fromIdx];
+        const toS = stops[fromIdx + 1];
+        const first = b.observations[0];
+        const last = b.observations[b.observations.length - 1];
+        const firstStopName = stops[first.seq - 1] ? stops[first.seq - 1].short : '';
+        const lastStopName = stops[last.seq - 1] ? stops[last.seq - 1].short : '';
+        const raw = `${lane.route} ${lane.dir === 'out' ? 'Out' : 'In'} · seq ${first.seq} (${firstStopName})=${first.diff}m (${hktTime(first.ts)})` +
+          (last.seq !== first.seq ? ` → seq ${last.seq} (${lastStopName})=${last.diff}m (${hktTime(last.ts)})` : '');
+        buses.push({
+          id: `${lane.route}-${lane.dir}-${idx + 1}`,
+          route: b.route, dir: b.dir, pos: b.pos,
+          bunched: false, slow: false, stalled: false,
+          firstSeq: b.firstSeq, firstDiff: b.firstDiff, diff: b.firstDiff,
+          firstTs: b.firstTs, lastSeq: b.lastSeq, lastTs: b.lastTs,
+          observations: b.observations,
+          where: `Between ${fromS.short} & ${toS.short}`,
+          raw
+        });
+      });
+    }
+
+    // Rush-hour bunching: <= 90s apart at a shared observed stop, or estimated
+    // headway <= 1.5 min when under 0.85 stops apart (straddling a stop boundary)
+    for (const lane of LANES) {
+      const key = laneKey(lane.route, lane.dir);
+      const laneBuses = buses.filter(b => b.route === lane.route && b.dir === lane.dir);
+      for (let i = 0; i < laneBuses.length; i++) {
+        for (let j = i + 1; j < laneBuses.length; j++) {
+          const a = laneBuses[i], b = laneBuses[j];
+          const obsA = Array.isArray(a.observations) ? a.observations : [];
+          const obsB = Array.isArray(b.observations) ? b.observations : [];
+          let sharedStop = false;
+          let bunched = false;
+          for (const oa of obsA) {
+            if (!oa) continue;
+            for (const ob of obsB) {
+              if (!ob || Number(oa.seq) !== Number(ob.seq)) continue;
+              sharedStop = true;
+              if (Number.isFinite(oa.ts) && Number.isFinite(ob.ts) && Math.abs(oa.ts - ob.ts) <= 90000) {
+                bunched = true;
+                break;
+              }
+            }
+            if (bunched) break;
+          }
+          if (!sharedStop) {
+            const lo = Math.min(a.pos, b.pos), hi = Math.max(a.pos, b.pos);
+            const gapMin = driveMinutes(key, lo, hi);
+            if (gapMin <= 1.5 && hi - lo < 0.85) bunched = true;
+          }
+          if (bunched) {
+            a.bunched = true;
+            b.bunched = true;
+          }
+        }
+      }
+    }
+
+    // Flag buses of the affected lane approaching or inside a live slow zone
+    for (const b of buses) {
+      for (const z of slowZones) {
+        if (z.route === b.route && z.dir === b.dir && b.pos <= z.segEnd + 0.5) {
+          b.slow = true;
+          break;
+        }
+      }
+    }
+
+    // Cross-poll stuck-bus detection: ETA failed to drop at the same physical stop
+    const prevDs = opts.prevDataset;
+    if (prevDs && Array.isArray(prevDs.buses) && Number.isFinite(prevDs.polledMs)) {
+      const elapsedSec = (nowMs - prevDs.polledMs) / 1000;
+      if (elapsedSec >= 35 && elapsedSec <= 180) {
+        const prevGroups = {};
+        for (const pb of prevDs.buses) {
+          if (!pb) continue;
+          const gk = `${pb.route}_${pb.dir}_${pb.firstSeq}`;
+          (prevGroups[gk] || (prevGroups[gk] = [])).push(pb);
+        }
+        const usedPrev = {};
+        for (const b of buses) {
+          if (!(b.diff >= 1)) continue;
+          const gk = `${b.route}_${b.dir}_${b.firstSeq}`;
+          const group = prevGroups[gk];
+          if (!group || !group.length) continue;
+          const used = usedPrev[gk] || (usedPrev[gk] = new Set());
+          let best = null, bestErr = Infinity;
+          for (const pb of group) {
+            if (used.has(pb)) continue;
+            const pd = Number(pb.diff);
+            if (!Number.isFinite(pd)) continue;
+            const dd = b.diff - pd;
+            if (!(dd >= 0) || dd > 1.5) continue;
+            const bTs = Number(b.firstTs), pTs = Number(pb.firstTs);
+            let err;
+            if (Number.isFinite(bTs) && Number.isFinite(pTs)) {
+              const elapsedMs = nowMs - prevDs.polledMs;
+              const slipMs = bTs - pTs;
+              if (slipMs < Math.max(25000, elapsedMs * 0.6) || slipMs > elapsedMs + 95000) continue;
+              err = Math.abs(slipMs - elapsedMs);
+            } else {
+              err = dd * 60000;
+            }
+            if (err < bestErr) { bestErr = err; best = pb; }
+          }
+          if (best) {
+            used.add(best);
+            b.slow = true;
+            b.stalled = true;
+          }
+        }
+      }
+    }
+
+    const isLive = !!opts.isLive;
+    return {
+      polledMs: nowMs,
+      polledAt: `${isLive ? 'Live' : 'Snapshot'} · ${hktHHMM(nowMs)} HKT`,
+      isLive,
+      ignoredScheduledHome,
+      homeTimetableClaim,
+      slowZones,
+      buses,
+      trafficSummary: opts.trafficInfo !== undefined ? opts.trafficInfo : (opts.trafficSummary !== undefined ? opts.trafficSummary : null)
+    };
+  }
+
+  async function fetchTrafficSummary(fetchFn, externalSignal, timeoutMs) {
+    const AC = typeof AbortController === 'function' ? AbortController : null;
+    const ctl = AC ? new AC() : null;
+    let timer = null;
+    const onAbort = () => { try { ctl && ctl.abort(); } catch (_) {} };
+    if (externalSignal && externalSignal.addEventListener) {
+      if (externalSignal.aborted) onAbort();
+      else externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+    if (ctl) timer = setTimeout(() => { try { ctl.abort(); } catch (_) {} }, timeoutMs);
+    try {
+      const opts = { cache: 'no-store' };
+      const sig = ctl ? ctl.signal : externalSignal;
+      if (sig) opts.signal = sig;
+      const res = await fetchFn('https://resource.data.one.gov.hk/td/traffic-detectors/irnAvgSpeed-all.xml', opts);
+      if (!res || !res.ok) return null;
+      const xml = await res.text();
+      return parseTrafficXml(xml);
+    } catch (_) {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (externalSignal && externalSignal.removeEventListener) externalSignal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  // Poll all 47 stops in parallel + best-effort TD real-time traffic summary
+  async function fetchLiveDataset(opts = {}) {
+    const fetchFn = opts.fetch || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchFn) throw new Error('Live fetch unavailable');
+    const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+    const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 9000;
+    const AC = typeof AbortController === 'function' ? AbortController : null;
+    const ctl = AC ? new AC() : null;
+    let timedOut = false;
+    let timer = null;
+    const ext = opts.signal;
+    const onExtAbort = () => { try { ctl && ctl.abort(); } catch (_) {} };
+    if (ext && ext.addEventListener) {
+      if (ext.aborted) onExtAbort();
+      else ext.addEventListener('abort', onExtAbort, { once: true });
+    }
+    if (ctl) timer = setTimeout(() => { timedOut = true; try { ctl.abort(); } catch (_) {} }, timeoutMs);
+    const signal = ctl ? ctl.signal : ext;
+    const fetchOpts = { cache: 'no-store' };
+    if (signal) fetchOpts.signal = signal;
+
+    try {
+      const tasks = [];
+      for (const lane of LANES) {
+        for (let s = 1; s <= lane.count; s++) {
+          const url = `https://data.etagmb.gov.hk/eta/route-stop/${lane.rid}/${lane.rseq}/${s}`;
+          tasks.push((async () => {
+            const res = await fetchFn(url, fetchOpts);
+            if (!res || !res.ok) throw new Error(`Live feed HTTP ${res ? res.status : 'ERR'} (${lane.route} seq ${s})`);
+            const json = await res.json();
+            const etas = (json && json.data && Array.isArray(json.data.eta)) ? json.data.eta : [];
+            return { route: lane.route, dir: lane.dir, rseq: lane.rseq, sseq: s, etas };
+          })());
+        }
+      }
+      const trafficPromise = fetchTrafficSummary(
+        fetchFn, signal, Number.isFinite(opts.trafficTimeoutMs) ? opts.trafficTimeoutMs : 2500
+      );
+      const results = await Promise.all(tasks);
+      const trafficSummary = await trafficPromise;
+      const ds = parseSweepResults(results, {
+        nowMs, prevDataset: opts.prevDataset, trafficInfo: trafficSummary, isLive: true
+      });
+      return ds;
+    } catch (err) {
+      try { if (ctl) ctl.abort(); } catch (_) {}
+      if (timedOut) throw new Error('Live feed timed out');
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (ext && ext.removeEventListener) ext.removeEventListener('abort', onExtAbort);
+    }
+  }
+
+  // Compute ETA & confidence for ANY bus relative to ANY target stop (route, dir, stopIdx)
+  function evaluateBusForStop(bus, targetRoute, targetDir, targetIdx) {
+    if (!bus || bus.route !== targetRoute) return null;
+    const targetKey = laneKey(targetRoute, targetDir);
+    const busKey = laneKey(bus.route, bus.dir);
+    const targetStops = STOPS[targetKey];
+    const busStops = STOPS[busKey];
+    if (!targetStops || !busStops) return null;
+    const tIdx = clamp(Number(targetIdx) || 0, 0, targetStops.length - 1);
+    const targetName = targetStops[tIdx].short;
+
+    // Same direction & upstream of target stop -> Direct GPS!
+    if (bus.dir === targetDir && bus.pos <= tIdx) {
+      const obsList = Array.isArray(bus.observations) ? bus.observations : [];
+      let mins;
+      if (obsList.length) {
+        const exact = obsList.find(o => o && Number(o.seq) === tIdx + 1 && Number.isFinite(Number(o.diff)));
+        if (exact) {
+          mins = Math.max(0, Number(exact.diff));
+        } else {
+          let anchor = null;
+          for (const o of obsList) {
+            if (!o || !Number.isFinite(Number(o.seq)) || !Number.isFinite(Number(o.diff))) continue;
+            if (Number(o.seq) <= tIdx + 1 && (!anchor || Number(o.seq) > Number(anchor.seq))) anchor = o;
+          }
+          if (anchor) {
+            mins = Math.max(0, Number(anchor.diff)) + driveMinutes(busKey, Number(anchor.seq) - 1, tIdx);
+          } else {
+            mins = driveMinutes(busKey, bus.pos, tIdx);
+          }
+        }
+      } else {
+        mins = driveMinutes(busKey, bus.pos, tIdx);
+      }
+      const stopsAway = Math.max(1, tIdx - Math.floor(bus.pos));
+      const rounded = Math.round(mins);
+      const conf = bus.bunched ? 'med' : (bus.slow || bus.stalled ? 'med' : 'high');
+      const confLabel = bus.stalled
+        ? ('Medium · Stuck' + (bus.bunched ? ' + Bunched' : ''))
+        : (bus.bunched ? 'Medium · Bunched' : (bus.slow ? 'Medium · Slow' : 'High'));
+      const etaLabel = rounded <= 0 ? 'Arriving' : (conf === 'high' ? `${rounded} min` : `~${Math.max(1, rounded - 1)}–${rounded + 1} min`);
+      const why = bus.stalled
+        ? `Bus appears stuck in traffic — ETA has not dropped (${stopsAway} stop${stopsAway > 1 ? 's' : ''} from ${targetName})`
+        : (bus.bunched
+          ? `Confirmed on the way (${stopsAway} stop${stopsAway > 1 ? 's' : ''} away), running closely with another minibus`
+          : (bus.slow
+            ? `Confirmed on the way (${stopsAway} stop${stopsAway > 1 ? 's' : ''} away), moving through slower traffic`
+            : `Already on your side of the road — ${stopsAway} stop${stopsAway > 1 ? 's' : ''} from ${targetName}`));
+      return {
+        bus, role: 'direct', sortMin: mins, etaLabel, conf, confLabel,
+        where: bus.where, why, stopsAway, bunched: !!bus.bunched, slow: !!bus.slow, stalled: !!bus.stalled
+      };
+    }
+
+    // Opposite direction -> Turnaround extrapolation
+    if (bus.dir !== targetDir) {
+      const toTerm = driveMinutes(busKey, bus.pos, busStops.length - 1);
+      const fromTermToTarget = driveMinutes(targetKey, 0, tIdx);
+      const lo = Math.max(2, Math.round(toTerm + 1 + fromTermToTarget));
+      const hi = Math.max(lo + 2, Math.round(toTerm + 4 + fromTermToTarget + (bus.slow ? 1.5 : 0)));
+      const termName = targetStops[0].short;
+      const conf = (bus.bunched || bus.slow || bus.stalled) ? 'low' : 'med';
+      const confLabel = bus.stalled
+        ? ('Low · Stuck' + (bus.bunched ? ' + Bunched' : ''))
+        : (bus.bunched ? 'Low · Bunched' : (bus.slow ? 'Low · Slow' : 'Medium'));
+      const toTermMin = Math.max(1, Math.round(toTerm));
+      const why = bus.stalled
+        ? `Bus appears stuck in traffic — ETA has not dropped; reaches ${termName} in ~${toTermMin} min before turning around`
+        : (bus.bunched
+          ? `Bunched pair heading to ${termName} (${toTermMin} min) before turning around — expect a longer gap after them`
+          : `Reaches ${termName} in ~${toTermMin} min, then turns around (+1–4 min driver break)`);
+      return {
+        bus, role: 'turnaround', sortMin: (lo + hi) / 2, etaLabel: `~${lo}–${hi} min`, conf, confLabel,
+        where: bus.where, why, bunched: !!bus.bunched, slow: !!bus.slow, stalled: !!bus.stalled
+      };
+    }
+
+    return null; // Already passed target stop in same direction
+  }
+
+  function getStopArrivals(dataset, route, dir, stopIdx) {
+    const list = dataset && Array.isArray(dataset.buses) ? dataset.buses : [];
+    return list
+      .map(b => evaluateBusForStop(b, route, dir, stopIdx))
+      .filter(Boolean)
+      .sort((a, b) => a.sortMin - b.sortMin);
+  }
+
+  function getRouteAlert(dataset, route, dir, stopIdx) {
+    const ds = dataset || {};
+    const arr = getStopArrivals(ds, route, dir, stopIdx);
+    const direct = arr.filter(x => x.role === 'direct');
+    const turn = arr.filter(x => x.role === 'turnaround');
+    const bunchedCount = arr.filter(x => x.bunched).length;
+    const key = laneKey(route, dir);
+    const stopList = STOPS[key] || [];
+    const stopObj = stopList[clamp(Number(stopIdx) || 0, 0, Math.max(0, stopList.length - 1))] || {};
+    const isHome = !!stopObj.home ||
+      (route === '69X' && dir === 'out' && Number(stopIdx) === 3) ||
+      (route === '58' && dir === 'out' && Number(stopIdx) === 4);
+    const termName = stopList.length ? stopList[0].short : '';
+    const routeZones = (Array.isArray(ds.slowZones) ? ds.slowZones : [])
+      .filter(z => z && z.route === route && z.dir === dir);
+    const zonePlace = routeZones.length && routeZones[0].place ? routeZones[0].place : '';
+
+    if (direct.length === 0) {
+      const claim = isHome && ds.homeTimetableClaim
+        ? (ds.homeTimetableClaim[key] ?? (dir === 'out' ? ds.homeTimetableClaim[route] : null))
+        : null;
+      if (claim != null && turn.length > 0) {
+        return {
+          kind: 'warn',
+          title: `Timetable claims ${claim} min — no GPS bus near ${termName} yet`,
+          body: `We hid the unverified ${claim} min schedule guess. The next confirmed returning bus estimates ${turn[0].etaLabel} after turning around (unless an idle bus is already parked at ${termName}).`,
+          shortBody: `Next confirmed returning bus estimates ${turn[0].etaLabel} after turning around.`
+        };
+      }
+      if (turn.length > 0) {
+        return {
+          kind: 'warn',
+          title: `No bus on this side yet — next bus is still turning around`,
+          body: `Next confirmed GPS bus is heading back to ${termName} first (${turn[0].etaLabel} estimated).`,
+          shortBody: `Next confirmed returning bus estimates ${turn[0].etaLabel} after turning around.`
+        };
+      }
+      return {
+        kind: 'warn',
+        title: `No live GPS buses currently detected`,
+        body: `Wait time is uncertain right now — check back in 30 seconds.`,
+        shortBody: `Check back in 30 seconds for a fresh GPS sweep.`
+      };
+    }
+
+    if (arr.some(x => x.stalled)) {
+      return {
+        kind: 'warn',
+        title: 'Minibus appears stuck in traffic',
+        body: `A GPS minibus heading your way has not moved closer between sweeps — traffic may be jammed. Next confirmed bus estimates ${direct[0].etaLabel}.`,
+        shortBody: `Minibus appears stuck in traffic — ETA has not dropped.`
+      };
+    }
+
+    if (bunchedCount >= 2) {
+      const hasSlow = arr.some(x => x.slow);
+      const slowZone = routeZones[0];
+      let title = 'Rush-hour bus bunching detected';
+      if (hasSlow) {
+        if (slowZone && zonePlace) title = `Rush-hour bunching + slow traffic near ${zonePlace}`;
+        else if (Array.isArray(ds.slowZones) && ds.slowZones.length) title = `Rush-hour bunching + slower traffic ahead`;
+      }
+      return {
+        kind: 'warn',
+        title,
+        body: `Catch the ${direct[0].etaLabel} bus if you can! Later buses are bunched ~30s apart with a noticeably longer empty gap behind them.`,
+        shortBody: `Catch the ${direct[0].etaLabel} bus — later buses are bunched closely with a longer gap after.`
+      };
+    }
+
+    if (routeZones.length > 0) {
+      const z = routeZones[0];
+      return {
+        kind: 'warn',
+        title: zonePlace ? `Slow traffic near ${zonePlace}` : `Slow traffic ahead`,
+        body: `${direct.length} GPS bus${direct.length > 1 ? 'es' : ''} heading your way, but live stop-to-stop timing shows a slow stretch.`,
+        shortBody: z.label || `Slow traffic ahead for the next bus.`
+      };
+    }
+
+    return {
+      kind: 'ok',
+      title: `Running normally`,
+      body: `${direct.length} GPS bus${direct.length > 1 ? 'es' : ''} currently heading your way, plus ${turn.length} returning to turn around.`,
+      shortBody: `${direct.length} GPS bus${direct.length > 1 ? 'es' : ''} currently heading your way.`
+    };
+  }
+
+  // Find closest stop on the opposite direction of the same route
+  function findOppositeStopIdx(route, fromDir, fromIdx) {
+    const fromList = STOPS[laneKey(route, fromDir)];
+    const toList = STOPS[laneKey(route, fromDir === 'out' ? 'in' : 'out')];
+    if (!fromList || !toList) return 0;
+    const src = fromList[clamp(Number(fromIdx) || 0, 0, fromList.length - 1)] || fromList[0];
+    let bestIdx = 0, bestDist = Infinity;
+    toList.forEach((s, i) => {
+      const d = Math.hypot(s.lat - src.lat, s.lon - src.lon);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    });
+    return bestIdx;
+  }
+
+  // Built-in deterministic rush-hour fixture for ?demo=1 offline/CI verification only.
+  // Every bus pos is an exact 0-based fractional stop index.
+  function getDemoDataset(nowMs) {
+    const ms = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const g0 = STOP_GEOM_IDX['58_2'][8];
+    const g1 = STOP_GEOM_IDX['58_2'][9];
+    const zoneCoords = ROAD_GEOM['58_2'].slice(g0, g1 + 1);
+    return {
+      polledMs: ms,
+      polledAt: 'Demo fixture · 18:25 HKT',
+      isLive: true,
+      ignoredScheduledHome: 6,
+      homeTimetableClaim: { '69X': 9, '58': 6 },
+      slowZones: [{
+        route: '58', dir: 'in', segStart: 8, segEnd: 9, place: 'Tin Wan',
+        label: 'Slow traffic near Tin Wan (~2 min extra)',
+        coords: zoneCoords
+      }],
+      trafficSummary: { date: '2026-12-27', time: '18:25:00', avgKmh: 34.2, validCount: 412 },
+      buses: [
+        { id: '69X-out-1', route: '69X', dir: 'out', pos: 1.25, bunched: false, slow: false, stalled: false, firstSeq: 3, firstDiff: 1,
+          where: 'Between Info Cres & Cyberport 3', raw: '69X Out · seq 3 (Cyberport 3)=1m' },
+        { id: '69X-out-2', route: '69X', dir: 'out', pos: 2.35, bunched: false, slow: false, stalled: false, firstSeq: 4, firstDiff: 1,
+          where: 'Approaching Cyberport Rd (Phase 2)', raw: '69X Out · seq 4 (Phase 2)=1m' },
+        { id: '69X-out-3', route: '69X', dir: 'out', pos: 3.62, bunched: false, slow: false, stalled: false, firstSeq: 5, firstDiff: 0,
+          where: 'Passing Cyberport Rd (Phase 2)', raw: '69X Out · seq 5 (Bel-Air Peak)=0m' },
+        { id: '69X-out-4', route: '69X', dir: 'out', pos: 7.35, bunched: false, slow: false, stalled: false, firstSeq: 9, firstDiff: 0,
+          where: 'Pulling into Aberdeen Terminus', raw: '69X Out · seq 9 (Aberdeen)=0m' },
+        { id: '69X-out-5', route: '69X', dir: 'out', pos: 10.6, bunched: false, slow: false, stalled: false, firstSeq: 12, firstDiff: 1,
+          where: 'Exiting Aberdeen Tunnel near Morrison Hill', raw: '69X Out · seq 12 (32 Morrison)=1m' },
+        { id: '69X-in-1', route: '69X', dir: 'in', pos: 1.35, bunched: false, slow: false, stalled: false, firstSeq: 2, firstDiff: 2,
+          where: 'Approaching Aberdeen from Aberdeen Tunnel', raw: '69X In · seq 2 (Ocean Ct)=2m' },
+        { id: '69X-in-2', route: '69X', dir: 'in', pos: 4.55, bunched: false, slow: false, stalled: false, firstSeq: 6, firstDiff: 1,
+          where: 'Leaving Tin Wan toward Bel-Air', raw: '69X In · seq 6 (Bel-Air Peak)=1m' },
+        { id: '58-out-1', route: '58', dir: 'out', pos: 2.35, bunched: false, slow: false, stalled: false, firstSeq: 4, firstDiff: 2,
+          where: 'Climbing Victoria Rd from Tin Wan', raw: '58 Out · seq 4 (Bel-Air Peak)=2m' },
+        { id: '58-out-2', route: '58', dir: 'out', pos: 3.38, bunched: false, slow: false, stalled: false, firstSeq: 5, firstDiff: 1,
+          where: 'Approaching Cyberport Rd (Phase 2)', raw: '58 Out · seq 5 (Phase 2)=1m' },
+        { id: '58-out-3', route: '58', dir: 'out', pos: 5.55, bunched: false, slow: false, stalled: false, firstSeq: 7, firstDiff: 0,
+          where: 'Passing Cyberport toward Sha Wan', raw: '58 Out · seq 7 (Cyberport)=0m' },
+        { id: '58-out-4', route: '58', dir: 'out', pos: 10.65, bunched: true, slow: false, stalled: false, firstSeq: 12, firstDiff: 0,
+          where: 'Passing West Island School', raw: '58 Out · seq 12 (Mt Davis)=0m' },
+        { id: '58-out-5', route: '58', dir: 'out', pos: 12.08, bunched: true, slow: false, stalled: false, firstSeq: 13, firstDiff: 0,
+          where: 'Approaching Catchick St (bunched pair)', raw: '58 Out · seq 13 (Catchick St)=0m' },
+        { id: '58-in-1', route: '58', dir: 'in', pos: 5.4, bunched: true, slow: true, stalled: false, firstSeq: 6, firstDiff: 0,
+          where: 'Leaving Cyberport (bunched pair)', raw: '58 In · seq 6 (Info Cres)=0m' },
+        { id: '58-in-2', route: '58', dir: 'in', pos: 5.62, bunched: true, slow: true, stalled: false, firstSeq: 6, firstDiff: 1,
+          where: 'At Info Crescent (28s behind bus ahead)', raw: '58 In · seq 6 (Info Cres)=1m' },
+        { id: '58-in-3', route: '58', dir: 'in', pos: 8.15, bunched: false, slow: true, stalled: false, firstSeq: 9, firstDiff: 0,
+          where: 'Passing Tin Wan toward Aberdeen', raw: '58 In · seq 9 (Bel-Air Peak)=0m → seq 10 (Tin Wan)=7m' },
+        { id: '58-in-4', route: '58', dir: 'in', pos: 2.25, bunched: false, slow: true, stalled: false, firstSeq: 3, firstDiff: 3,
+          where: 'Leaving Kennedy Town toward West Island', raw: '58 In · seq 3 (FYK Hosp)=3m' }
+      ]
+    };
+  }
+
+  return {
+    STOPS, ROAD_GEOM, SEG_MIN, LANES, STOP_GEOM_IDX,
+    parseSweepResults, parseTrafficXml, fetchLiveDataset,
+    evaluateBusForStop, getStopArrivals, getRouteAlert, busLatLon, findOppositeStopIdx,
+    getDemoDataset, laneKey
+  };
+})();

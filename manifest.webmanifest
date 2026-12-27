@@ -1,12 +1,12 @@
 {
   "name": "Minibus Live (69X & 58)",
   "short_name": "Minibus",
-  "description": "Live GPS ETAs for Hong Kong Green Minibus 69X (CWB) and 58 (K-Town).",
+  "description": "Pure-GPS live ETAs for Hong Kong Green Minibus 69X (CWB) and 58 (K-Town).",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#f4f6f9",
+  "theme_color": "#f4f6f9",
   "icons": [
     {
       "src": "icon-192.png",

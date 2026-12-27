@@ -3,530 +3,67 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#f4f6f9">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Minibus">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Minibus Live">
+<meta name="description" content="Pure-GPS live minibus ETAs for Hong Kong Green Minibus 69X and 58.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<title>Minibus · 69X &amp; 58</title>
-<style>
-  :root {
-    color-scheme: dark;
-    --bg: #000000;
-    --card: rgba(18, 22, 30, 0.88);
-    --border: rgba(255, 255, 255, 0.16);
-    --text: #ffffff;
-    --muted: rgba(255, 255, 255, 0.68);
-    --dim: rgba(255, 255, 255, 0.58);
-    --live: #35e07a;
-    --live-bg: rgba(53, 224, 122, 0.14);
-    --live-border: rgba(53, 224, 122, 0.48);
-    --sched: #646b75;
-    --warn: #ffd28a;
-  }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    overscroll-behavior-y: contain;
-  }
-  body {
-    min-height: 100vh;
-    min-height: 100dvh;
-    padding: calc(env(safe-area-inset-top, 0px) + 18px)
-             calc(env(safe-area-inset-right, 0px) + 18px)
-             calc(env(safe-area-inset-bottom, 0px) + 22px)
-             calc(env(safe-area-inset-left, 0px) + 18px);
-    display: flex; flex-direction: column; align-items: center;
-  }
-  .wrap {
-    width: 100%; max-width: 440px; flex: 1;
-    display: flex; flex-direction: column; gap: 16px;
-  }
-  header {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 4px 2px 2px;
-  }
-  .title-block h1 {
-    margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15;
-  }
-  .title-block .sub {
-    margin-top: 4px; font-size: 13px; color: var(--muted);
-  }
-  .refresh-btn {
-    flex: 0 0 auto; min-height: 44px; padding: 0 16px; border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.22);
-    color: var(--text); font: inherit; font-size: 14px; font-weight: 500;
-    display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
-    transition: background .15s ease, transform .12s ease;
-  }
-  .refresh-btn:active { background: rgba(255, 255, 255, 0.18); transform: scale(0.96); }
-  .refresh-btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
-  .refresh-btn.is-spin svg { animation: spin .8s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) {
-    .refresh-btn.is-spin svg { animation: none; }
-    .refresh-btn { transition: none; }
-  }
-
-  .card {
-    background: var(--card); border: 1px solid var(--border);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
-    border-radius: 24px; padding: 18px;
-    display: flex; flex-direction: column; gap: 14px;
-    transition: opacity .2s ease;
-  }
-  .card.is-stale { opacity: 0.58; }
-  .card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  }
-  .route-id {
-    display: flex; align-items: center; gap: 10px; min-width: 0;
-  }
-  .route-badge {
-    flex: 0 0 auto; font-size: 21px; font-weight: 700; letter-spacing: -0.02em;
-    padding: 4px 11px; border-radius: 12px;
-    background: rgba(53, 224, 122, 0.14); border: 1px solid rgba(53, 224, 122, 0.45);
-    color: #b8f7cf; font-variant-numeric: tabular-nums;
-  }
-  .route-dest { min-width: 0; }
-  .route-dest .to {
-    font-size: 16px; font-weight: 600; line-height: 1.2;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .route-dest .stop {
-    font-size: 12px; color: var(--muted); margin-top: 2px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-
-  .status-pill {
-    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
-    font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
-    padding: 5px 10px; border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14);
-    color: var(--muted); white-space: nowrap;
-  }
-  .status-pill.live {
-    background: var(--live-bg); border-color: var(--live-border); color: #bff7d3;
-  }
-  .status-pill.stale {
-    background: rgba(255, 190, 90, 0.12); border-color: rgba(255, 190, 90, 0.4); color: var(--warn);
-  }
-  .dot {
-    width: 9px; height: 9px; border-radius: 50%; background: var(--sched); flex: 0 0 auto;
-  }
-  .dot.live {
-    background: var(--live);
-    box-shadow: 0 0 8px 2px rgba(53, 224, 122, 0.7);
-  }
-  .card.is-stale .dot.live {
-    background: var(--warn); box-shadow: none;
-  }
-
-  .primary {
-    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-    padding: 4px 2px;
-  }
-  .big-eta {
-    font-size: 52px; font-weight: 600; letter-spacing: -0.03em; line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-  .big-eta.now { color: var(--live); }
-  .card.is-stale .big-eta.now { color: var(--warn); }
-  .big-eta.none { font-size: 26px; font-weight: 500; color: var(--muted); }
-  .big-eta .unit {
-    font-size: 22px; font-weight: 500; color: var(--muted); margin-left: 4px;
-  }
-  .big-clock {
-    text-align: right; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums;
-  }
-  .big-clock .sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
-
-  .next-list {
-    display: flex; flex-direction: column; gap: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.10); padding-top: 12px;
-  }
-  .next-list:empty { display: none; }
-  .next-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 8px 12px; border-radius: 12px;
-    background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.09);
-    font-size: 15px; font-variant-numeric: tabular-nums;
-  }
-  .next-left { display: flex; align-items: center; gap: 9px; }
-  .next-min { font-weight: 600; min-width: 58px; }
-  .next-min.now { color: var(--live); }
-  .card.is-stale .next-min.now { color: var(--warn); }
-  .next-tag { font-size: 12px; color: var(--muted); }
-  .next-time { color: var(--muted); font-size: 14px; }
-
-  .err-banner {
-    display: none; padding: 10px 14px; border-radius: 14px; font-size: 13px;
-    color: var(--warn); background: rgba(255, 190, 90, 0.12);
-    border: 1px solid rgba(255, 190, 90, 0.38);
-  }
-  .err-banner.on { display: block; }
-
-  footer {
-    margin-top: auto; padding-top: 8px;
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums;
-  }
-  .legend { display: flex; align-items: center; gap: 12px; }
-  .legend span { display: inline-flex; align-items: center; gap: 5px; }
-</style>
+<title>Minibus Live · 69X &amp; 58</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="src/shell.css">
+<link rel="stylesheet" href="src/views/my-expanded.css">
+<link rel="stylesheet" href="src/views/my-condensed.css">
+<link rel="stylesheet" href="src/views/route-timeline.css">
+<link rel="stylesheet" href="src/views/route-map.css">
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="title-block">
-      <h1>Minibus Live</h1>
-      <div class="sub">Cyberport · 69X &amp; 58</div>
+<header class="app-topbar" role="banner">
+  <div class="topbar-brand">
+    <div class="brand-badge" aria-hidden="true">MB</div>
+    <div>
+      <div class="brand-name">Minibus Live</div>
+      <div class="brand-meta" id="brandMeta">Connecting to live GPS…</div>
     </div>
-    <button class="refresh-btn" id="btnRefresh" type="button" aria-label="Refresh ETAs">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
-      </svg>
-      <span>Refresh</span>
+  </div>
+
+  <nav class="view-nav" id="viewNav" aria-label="Tracker views">
+    <div class="nav-group">
+      <span class="nav-group-lbl">My Stop</span>
+      <button class="nav-btn active" type="button" data-view="my-expanded">1. Clean Expanded</button>
+      <button class="nav-btn" type="button" data-view="my-condensed">2. Decision Cards</button>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-lbl">Full Route</span>
+      <button class="nav-btn" type="button" data-view="route-timeline">3. Bus Timeline</button>
+      <button class="nav-btn" type="button" data-view="route-map">4. Live Street Map</button>
+    </div>
+  </nav>
+
+  <div class="topbar-right">
+    <button class="fetch-btn" id="fetchLiveBtn" type="button" aria-label="Refresh live GPS data">
+      <span class="pulse-dot" aria-hidden="true"></span>
+      <span id="fetchLiveTxt">Refresh</span>
     </button>
-  </header>
+  </div>
+</header>
 
-  <div class="err-banner" id="errBanner" role="status"></div>
+<main class="app-stage" id="appStage" role="main"></main>
 
-  <section class="card" id="card69x" aria-label="Route 69X to Causeway Bay">
-    <div class="card-head">
-      <div class="route-id">
-        <div class="route-badge">69X</div>
-        <div class="route-dest">
-          <div class="to">Causeway Bay</div>
-          <div class="stop">Cyberport → CWB</div>
-        </div>
-      </div>
-      <div class="status-pill" id="pill69x"><span class="dot" id="dot69x" aria-hidden="true"></span><span id="st69x">Loading</span></div>
-    </div>
-    <div class="primary">
-      <div class="big-eta none" id="big69x">Loading…</div>
-      <div class="big-clock" id="clk69x"></div>
-    </div>
-    <div class="next-list" id="list69x"></div>
-  </section>
-
-  <section class="card" id="card58" aria-label="Route 58 to Kennedy Town">
-    <div class="card-head">
-      <div class="route-id">
-        <div class="route-badge">58</div>
-        <div class="route-dest">
-          <div class="to">Kennedy Town</div>
-          <div class="stop">Aberdeen → K-Town</div>
-        </div>
-      </div>
-      <div class="status-pill" id="pill58"><span class="dot" id="dot58" aria-hidden="true"></span><span id="st58">Loading</span></div>
-    </div>
-    <div class="primary">
-      <div class="big-eta none" id="big58">Loading…</div>
-      <div class="big-clock" id="clk58"></div>
-    </div>
-    <div class="next-list" id="list58"></div>
-  </section>
-
-  <footer>
-    <div class="legend">
-      <span><span class="dot live" aria-hidden="true"></span>GPS Live</span>
-      <span><span class="dot" aria-hidden="true"></span>Scheduled</span>
-    </div>
-    <div id="updatedTxt">Updating…</div>
-  </footer>
-</div>
-
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="src/data.js"></script>
+<script src="src/views/my-expanded.js"></script>
+<script src="src/views/my-condensed.js"></script>
+<script src="src/views/route-timeline.js"></script>
+<script src="src/views/route-map.js"></script>
+<script src="src/app.js"></script>
 <script>
-(() => {
-  'use strict';
-  const $ = (id) => document.getElementById(id);
-  const REFRESH_MS = 15000;
-  const FETCH_TIMEOUT_MS = 8000;
-  const STALE_MS = 90000;
-  const HKT_OFFSET = 8 * 3600 * 1000;
-
-  const ROUTES = {
-    '69x': { stop: '20002492', routeIds: ['2000511', '2000961'] },
-    '58':  { stop: '20009799', routeIds: ['2002580'] }
-  };
-  const ROUTE_KEYS = Object.keys(ROUTES);
-
-  let activeCtl = null;
-  let reqSeq = 0;
-  let pollTimer = 0;
-  let ageTimer = 0;
-  const routeState = {
-    '69x': { okAt: 0, hasData: false },
-    '58':  { okAt: 0, hasData: false }
-  };
-
-  function fmtClockHKT(ms) {
-    if (!Number.isFinite(ms) || ms === Number.MAX_SAFE_INTEGER) return '';
-    const d = new Date(ms + HKT_OFFSET);
-    const h24 = d.getUTCHours(), mi = d.getUTCMinutes();
-    return ((h24 % 12) || 12) + ':' + String(mi).padStart(2, '0') + (h24 < 12 ? 'am' : 'pm');
-  }
-
-  function fmtAge(ms) {
-    const sec = Math.max(0, Math.floor(ms / 1000));
-    if (sec < 3) return 'just now';
-    if (sec < 60) return sec + 's ago';
-    const min = Math.floor(sec / 60);
-    if (min < 60) return min + 'm ago';
-    return Math.floor(min / 60) + 'h ago';
-  }
-
-  function parseEtas(data, routeIds) {
-    const entries = data && Array.isArray(data.data) ? data.data : [];
-    const items = [];
-    entries.forEach(route => {
-      if (!route || !routeIds.includes(String(route.route_id))) return;
-      const seqs = Array.isArray(route.route_seqs) ? route.route_seqs : [route];
-      seqs.forEach(seq => {
-        if (!seq || seq.route_seq !== 1) return;
-        if (seq.enabled === false || route.enabled === false) return;
-        const etas = Array.isArray(seq.eta) ? seq.eta : [];
-        etas.forEach(e => {
-          if (!e || !Number.isFinite(e.diff) || e.diff < -1) return;
-          const live = !(e.remarks_en && /sched/i.test(e.remarks_en))
-            && !(e.remarks_tc && /預定|未開出/.test(e.remarks_tc))
-            && !(e.remarks_sc && /预定|未开出/.test(e.remarks_sc));
-          const tsMs = e.timestamp ? Date.parse(e.timestamp) : NaN;
-          items.push({ diff: e.diff, live, tsMs: Number.isFinite(tsMs) ? tsMs : Number.MAX_SAFE_INTEGER });
-        });
-      });
-    });
-    items.sort((a, b) => (a.diff - b.diff) || (Number(b.live) - Number(a.live)) || (a.tsMs - b.tsMs));
-    return items;
-  }
-
-  function renderRoute(key, items) {
-    const card = $('card' + key);
-    const pill = $('pill' + key);
-    const dot = $('dot' + key);
-    const st = $('st' + key);
-    const big = $('big' + key);
-    const clk = $('clk' + key);
-    const list = $('list' + key);
-    const meta = routeState[key];
-
-    card.classList.remove('is-stale');
-    pill.classList.remove('stale');
-    list.textContent = '';
-    clk.textContent = '';
-    meta.hasData = true;
-    meta.okAt = Date.now();
-
-    if (!items.length) {
-      pill.classList.remove('live');
-      dot.classList.remove('live');
-      st.textContent = 'No service';
-      big.className = 'big-eta none';
-      big.textContent = 'No service';
-      return;
-    }
-
-    const first = items[0];
-    pill.classList.toggle('live', first.live);
-    dot.classList.toggle('live', first.live);
-    st.textContent = first.live ? 'GPS Live' : 'Scheduled';
-
-    big.textContent = '';
-    if (first.diff <= 0) {
-      big.className = 'big-eta now';
-      big.textContent = 'NOW';
-    } else {
-      big.className = 'big-eta';
-      big.appendChild(document.createTextNode(String(first.diff)));
-      const u = document.createElement('span');
-      u.className = 'unit';
-      u.textContent = 'min';
-      big.appendChild(u);
-    }
-
-    const tStr = fmtClockHKT(first.tsMs);
-    if (tStr) {
-      const main = document.createElement('div');
-      main.textContent = tStr;
-      const sub = document.createElement('div');
-      sub.className = 'sub';
-      sub.textContent = first.live ? 'Est. arrival' : 'Scheduled ETA';
-      clk.appendChild(main);
-      clk.appendChild(sub);
-    }
-
-    items.slice(1, 3).forEach(it => {
-      const row = document.createElement('div');
-      row.className = 'next-row';
-
-      const left = document.createElement('div');
-      left.className = 'next-left';
-      const d = document.createElement('span');
-      d.className = 'dot' + (it.live ? ' live' : '');
-      d.setAttribute('aria-hidden', 'true');
-      const m = document.createElement('span');
-      m.className = 'next-min' + (it.diff <= 0 ? ' now' : '');
-      m.textContent = it.diff <= 0 ? 'NOW' : (it.diff + ' min');
-      const tag = document.createElement('span');
-      tag.className = 'next-tag';
-      tag.textContent = it.live ? 'GPS Live' : 'Scheduled';
-      left.appendChild(d);
-      left.appendChild(m);
-      left.appendChild(tag);
-
-      const rt = document.createElement('span');
-      rt.className = 'next-time';
-      rt.textContent = fmtClockHKT(it.tsMs);
-
-      row.appendChild(left);
-      row.appendChild(rt);
-      list.appendChild(row);
-    });
-  }
-
-  function renderUnavailable(key) {
-    if (routeState[key].hasData) return;
-    $('pill' + key).classList.remove('live', 'stale');
-    $('dot' + key).classList.remove('live');
-    $('st' + key).textContent = 'Offline';
-    const big = $('big' + key);
-    big.className = 'big-eta none';
-    big.textContent = 'Unavailable';
-    $('clk' + key).textContent = '';
-    $('list' + key).textContent = '';
-  }
-
-  function updateStaleAndAge() {
-    const now = Date.now();
-    let oldestOk = Infinity;
-    let anyData = false;
-    ROUTE_KEYS.forEach(k => {
-      const meta = routeState[k];
-      if (!meta.hasData || !meta.okAt) return;
-      anyData = true;
-      if (meta.okAt < oldestOk) oldestOk = meta.okAt;
-      const age = now - meta.okAt;
-      const isStale = age >= STALE_MS;
-      $('card' + k).classList.toggle('is-stale', isStale);
-      if (isStale) {
-        $('pill' + k).classList.remove('live');
-        $('pill' + k).classList.add('stale');
-        $('st' + k).textContent = 'Stale · ' + fmtAge(age);
-      }
-    });
-    const el = $('updatedTxt');
-    if (!anyData) el.textContent = activeCtl ? 'Updating…' : 'Offline';
-    else el.textContent = 'Updated ' + fmtAge(now - oldestOk);
-  }
-
-  function abortInFlight() {
-    clearTimeout(pollTimer); pollTimer = 0;
-    reqSeq++;
-    if (activeCtl) {
-      const c = activeCtl; activeCtl = null;
-      try { c.abort(); } catch(_) {}
-    }
-    $('btnRefresh').classList.remove('is-spin');
-  }
-
-  async function fetchStop(stopId, signal) {
-    const opts = { cache: 'no-store' };
-    if (signal) opts.signal = signal;
-    try {
-      const r = await fetch('https://data.etagmb.gov.hk/eta/stop/' + stopId, opts);
-      if (!r.ok) return null;
-      return await r.json();
-    } catch (_) {
-      return null;
-    }
-  }
-
-  async function refreshAll() {
-    if (document.hidden) return;
-    abortInFlight();
-    const seq = reqSeq;
-    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-    activeCtl = ctl;
-    const timeout = ctl ? setTimeout(() => { try { ctl.abort(); } catch(_) {} }, FETCH_TIMEOUT_MS) : 0;
-    $('btnRefresh').classList.add('is-spin');
-    updateStaleAndAge();
-    try {
-      const results = await Promise.all(
-        ROUTE_KEYS.map(k => fetchStop(ROUTES[k].stop, ctl ? ctl.signal : null).then(d => [k, d]))
-      );
-      if (seq !== reqSeq || document.hidden) return;
-
-      let okCount = 0;
-      results.forEach(([k, data]) => {
-        if (data && Array.isArray(data.data)) {
-          okCount++;
-          renderRoute(k, parseEtas(data, ROUTES[k].routeIds));
-        } else {
-          renderUnavailable(k);
-        }
-      });
-
-      const err = $('errBanner');
-      if (okCount === ROUTE_KEYS.length) {
-        err.classList.remove('on');
-        err.textContent = '';
-      } else if (okCount > 0) {
-        err.textContent = 'One stop failed to refresh — retrying automatically.';
-        err.classList.add('on');
-      } else {
-        err.textContent = 'Could not reach HK Transport Dept feed — retrying automatically.';
-        err.classList.add('on');
-      }
-    } finally {
-      clearTimeout(timeout);
-      if (seq === reqSeq) {
-        activeCtl = null;
-        $('btnRefresh').classList.remove('is-spin');
-        updateStaleAndAge();
-        if (!document.hidden) {
-          pollTimer = setTimeout(refreshAll, REFRESH_MS);
-        }
-      }
-    }
-  }
-
-  function startPolling() {
-    stopPolling();
-    ageTimer = setInterval(updateStaleAndAge, 1000);
-    refreshAll();
-  }
-
-  function stopPolling() {
-    clearTimeout(pollTimer); pollTimer = 0;
-    clearInterval(ageTimer); ageTimer = 0;
-    abortInFlight();
-  }
-
-  $('btnRefresh').addEventListener('click', () => { refreshAll(); });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopPolling();
-    else startPolling();
-  });
-  addEventListener('pagehide', stopPolling);
-  addEventListener('pageshow', (e) => {
-    if (e.persisted && !document.hidden) startPolling();
-  });
-  addEventListener('online', () => {
-    if (!document.hidden) refreshAll();
-  });
-
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-
-  if (!document.hidden) startPolling();
-})();
+if (window.MBApp && typeof window.MBApp.init === 'function') {
+  window.MBApp.init();
+}
 </script>
 </body>
 </html>
