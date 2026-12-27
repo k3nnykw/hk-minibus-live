@@ -275,13 +275,21 @@ test('#gmaps_key hash import strips hash, keeps modal closed when key exists, an
   imported.MB.setMapProvider('google', { skipRender: true });
   assert.equal(imported.MB.state.showGmapsModal, false, 'Saved key must prevent modal auto-open');
 
-  const noKey = loadAppModule({ search: '?gmaps=1', hash: '' });
-  assert.equal(noKey.MB.state.showGmapsModal, true, 'Only ?gmaps=1 opens modal on initial boot');
-  noKey.MB.setMapProvider('google', { skipRender: true });
-  assert.equal(noKey.MB.state.showGmapsModal, true, 'Without a key, selecting Google opens modal');
-  noKey.MB.setGoogleMapsKey('SAVED_KEY');
-  noKey.MB.setMapProvider('google', { skipRender: true });
-  assert.equal(noKey.MB.state.showGmapsModal, false, 'Once a key exists, selecting Google keeps modal closed');
+  const defaults = loadAppModule({ search: '', hash: '' });
+  assert.equal(defaults.MB.state.mapProvider, 'google', 'Built-in public browser key defaults map provider to Google Maps');
+  assert.equal(defaults.MB.state.showGmapsModal, false, 'Default Google Maps boot keeps modal closed');
+  assert.ok(defaults.MB.getGoogleMapsKey().startsWith('AIza'), 'Default key falls back to built-in public browser key');
+  assert.equal(defaults.MB.getCustomGoogleMapsKey(), '', 'No custom localStorage override by default');
+
+  const queryPop = loadAppModule({ search: '?gmaps=1', hash: '' });
+  assert.equal(queryPop.MB.state.showGmapsModal, true, 'Only ?gmaps=1 opens modal on initial boot');
+  queryPop.MB.setMapProvider('esri', { skipRender: true });
+  assert.equal(queryPop.MB.getMapProvider(), 'esri', 'Explicit Esri choice persists over built-in Google default');
+  queryPop.MB.setGoogleMapsKey('SAVED_KEY');
+  assert.equal(queryPop.MB.getCustomGoogleMapsKey(), 'SAVED_KEY');
+  assert.equal(queryPop.MB.getGoogleMapsKey(), 'SAVED_KEY', 'Custom key overrides built-in key');
+  queryPop.MB.setMapProvider('google', { skipRender: true });
+  assert.equal(queryPop.MB.state.showGmapsModal, false, 'With a key available, selecting Google keeps modal closed');
 
   const MB = imported.MB;
   const normIn = MB.normalizeStop('58', 'out', 13);

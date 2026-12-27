@@ -15,6 +15,9 @@ window.MBApp = (() => {
   const STORE_VIEW = 'mb_view';
   const STORE_GMAPS_KEY = 'mb_gmaps_key';
   const STORE_MAP_PROVIDER = 'mb_map_provider';
+  // Public browser Maps JS key restricted to https://k3nnykw.github.io/hk-minibus-live/*
+  // (Maps JavaScript API only, daily quota capped within the 10k/mo free tier).
+  const PUBLIC_GMAPS_KEY = 'AIzaSyCqS-80KxG5uUrGQsWRboDQhaUuY7-wO24';
   const params = new URLSearchParams(window.location.search || '');
   const isDemo = params.get('demo') === '1';
 
@@ -34,9 +37,12 @@ window.MBApp = (() => {
   }
 
   // ── Map provider + Google Maps key persistence ──
-  function getGoogleMapsKey() {
+  function getCustomGoogleMapsKey() {
     const v = safeGet(STORE_GMAPS_KEY);
     return v ? String(v).trim() : '';
+  }
+  function getGoogleMapsKey() {
+    return getCustomGoogleMapsKey() || PUBLIC_GMAPS_KEY;
   }
   function setGoogleMapsKey(key) {
     const k = key == null ? '' : String(key).trim();
@@ -44,7 +50,10 @@ window.MBApp = (() => {
     return k;
   }
   function getMapProvider() {
-    return safeGet(STORE_MAP_PROVIDER) === 'google' ? 'google' : 'esri';
+    const stored = safeGet(STORE_MAP_PROVIDER);
+    if (stored === 'esri') return 'esri';
+    if (stored === 'google') return 'google';
+    return PUBLIC_GMAPS_KEY ? 'google' : 'esri';
   }
   function setMapProvider(provider, opts) {
     const p = provider === 'google' ? 'google' : 'esri';
@@ -672,7 +681,7 @@ window.MBApp = (() => {
     state, init, render, setState, setView,
     normalizeStop, syncSelection, canFlipDirection,
     confBadgeHtml, alertBoxHtml,
-    getGoogleMapsKey, setGoogleMapsKey, getMapProvider, setMapProvider,
+    getGoogleMapsKey, getCustomGoogleMapsKey, setGoogleMapsKey, getMapProvider, setMapProvider,
     pickStuckBaseline, updateStale,
     refreshNow: () => refreshLive(true)
   };

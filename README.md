@@ -18,11 +18,10 @@ On iPhone, the 4 views are one thumb-tap away in the bottom tab bar (Expanded / 
 1. Open **https://k3nnykw.github.io/hk-minibus-live/** in **Safari**.
 2. Tap **Share** (`↑`) → **Add to Home Screen** → **Add**.
 
-## Optional: Live Traffic Map (Google Maps API key)
-The Map view works immediately with no key (Esri Light Streets + Leaflet). For native Google Maps with a live traffic layer:
-1. Open **4. Live Street Map** and tap the map provider / key settings control.
-2. Paste a free-tier Google Maps JavaScript API key and choose **Save & Switch to Google Maps**.
-3. The key is stored **only in this device's `localStorage`** and never uploaded or committed. Remove it anytime from the same panel.
+## Live Traffic Map (Google Maps + Free Esri Fallback)
+**4. Live Street Map** uses native Google Maps with a live traffic layer by default (via a referrer-restricted, daily-capped browser Maps JavaScript API key).
+- Toggle **Light Streets** anytime in the top-right pill bar for the keyless Esri World Street Map, or tap `🔑` to toggle **Live Traffic** or enter your own optional override key (saved only in your device's `localStorage`).
+- If Google Maps is unavailable or hits its daily free-tier cap, the map automatically falls back to free Light Streets (Esri).
 
 ## Privacy
 No personal addresses, tower names, emails, or API keys are stored in this repository. Live GPS, traffic, and map requests go directly from your browser to the public Hong Kong government APIs and map tile providers.

@@ -319,13 +319,28 @@ window.MBViewRouteMap = (() => {
     };
   }
 
+  function getCustomGmapsKey() {
+    try {
+      if (window.MBApp && typeof window.MBApp.getCustomGoogleMapsKey === 'function') {
+        return String(window.MBApp.getCustomGoogleMapsKey() || '').trim();
+      }
+    } catch (_) { /* fall through */ }
+    try {
+      return String(window.localStorage.getItem('mb_gmaps_key') || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
   function renderGmapsPopover(state, effectiveErr) {
     const key = getGmapsKey();
+    const customKey = getCustomGmapsKey();
     const provider = getProvider(state);
     const trafficOn = getTrafficPref(state);
     const googleLive = provider === 'google' && key && !gmAuthFailed && !gmLoadFailed;
+    const keySource = customKey ? 'custom key' : 'built-in key';
     const status = googleLive
-      ? `Active: Google Maps + Live Traffic (${trafficOn ? 'On' : 'Off'})`
+      ? `Active: Google Maps + Live Traffic (${trafficOn ? 'On' : 'Off'}) · ${keySource}`
       : 'Active: Light Streets — Free Esri World Streets (no API key needed)';
     return `
       <div class="rm-gmaps-pop" role="dialog" aria-label="Google Maps API key settings">
@@ -335,19 +350,19 @@ window.MBViewRouteMap = (() => {
         </div>
         <div class="rm-pop-status ${googleLive ? 'on' : ''}">${esc(status)}</div>
         ${effectiveErr ? `<div class="rm-pop-err">${esc(effectiveErr)}</div>` : ''}
-        <label class="rm-pop-lbl" for="rmGmapsKeyInput">Google Maps API key</label>
+        <label class="rm-pop-lbl" for="rmGmapsKeyInput">${key && !customKey ? 'Optional custom Google Maps API key' : 'Google Maps API key'}</label>
         <input id="rmGmapsKeyInput" class="rm-pop-input" type="password" autocomplete="off" spellcheck="false"
-          placeholder="Paste Google Maps API key" value="${esc(key)}" />
-        <div class="rm-pop-note">Saved only on this device, never uploaded. Enable “Maps JavaScript API” for this key in Google Cloud Console.</div>
+          placeholder="${key && !customKey ? 'Built-in key active — paste your own to override' : 'Paste Google Maps API key'}" value="${esc(customKey)}" />
+        <div class="rm-pop-note">${key && !customKey ? 'Using the site’s built-in Maps JavaScript API key. You can optionally paste your own key (saved only on this device).' : 'Saved only on this device, never uploaded. Enable “Maps JavaScript API” for this key in Google Cloud Console.'}</div>
         <div class="rm-pop-actions">
           <button type="button" class="rm-pop-btn primary" data-act="rmSaveKey">Save &amp; Switch to Google Maps</button>
-          ${key ? `<button type="button" class="rm-pop-btn danger" data-act="rmRemoveKey">Remove Key</button>` : ''}
+          ${customKey ? `<button type="button" class="rm-pop-btn danger" data-act="rmRemoveKey">${key && key !== customKey ? 'Use Built-In Key' : 'Remove Key'}</button>` : ''}
         </div>
         <label class="rm-pop-toggle">
           <input type="checkbox" id="rmTrafficToggle" data-act="rmToggleTraffic" ${trafficOn ? 'checked' : ''} />
           <span>Live Traffic: <strong>${trafficOn ? 'On' : 'Off'}</strong></span>
         </label>
-        <div class="rm-pop-note">Fallback: if the key is missing or rejected, this map automatically switches to free Light Streets (Esri).</div>
+        <div class="rm-pop-note">Fallback: if the key is missing or rejected (e.g. daily quota reached), this map automatically switches to free Light Streets (Esri).</div>
       </div>
     `;
   }
@@ -516,7 +531,7 @@ window.MBViewRouteMap = (() => {
         gmAuthFailed = false;
         gmLoadFailed = false;
         gmErrorMessage = '';
-        persistProvider('esri', false);
+        persistProvider(getGmapsKey() ? 'google' : 'esri', false);
         return;
       }
     });
