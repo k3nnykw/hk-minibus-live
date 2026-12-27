@@ -229,6 +229,25 @@
 }
 .rt-flip-btn:hover { background: #ede9fe; }
 
+.rt-route-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.rt-route-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-1);
+}
+.rt-route-sec-head .route-pill { font-size: 11.5px; padding: 3px 7px; }
+
 .rt-arr-list { display: flex; flex-direction: column; gap: 8px; }
 .rt-arr-row {
   display: flex;

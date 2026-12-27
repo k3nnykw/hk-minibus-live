@@ -187,6 +187,27 @@
 }
 .rm-stop-name { font-size: 16px; font-weight: 800; color: var(--ink-1); letter-spacing: -0.02em; }
 .rm-stop-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+.rm-route-pills { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+.rm-route-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.rm-route-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-1);
+}
+.rm-bus-list { display: flex; flex-direction: column; gap: 7px; }
+.rm-only-note { font-size: 11px; color: var(--ink-3); line-height: 1.4; }
 
 .rm-bus-row {
   display: flex;
