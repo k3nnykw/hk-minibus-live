@@ -317,16 +317,25 @@ window.MBViewRouteMap = (() => {
 
     let bodyHtml;
     if (companionSection) {
-      bodyHtml = sections.map(sec => `
+      const expandedRoutes = state.rmExpandedRoutes || {};
+      bodyHtml = sections.map(sec => {
+        const r = sec.stop.route;
+        const hasSelBeyond = sec.arrivals.slice(2).some(a => a.bus.id === activeBusId);
+        const showAll = !!expandedRoutes[r] || hasSelBeyond;
+        const shown = showAll ? sec.arrivals : sec.arrivals.slice(0, 2);
+        const extra = sec.arrivals.length - shown.length;
+        return `
         <section class="rm-route-sec">
           <div class="rm-route-sec-head">
-            <span class="route-pill ${sec.stop.route === '69X' ? 'r69x' : 'r58'}" style="font-size:11.5px;padding:3px 7px">${esc(sec.stop.route)}</span>
+            <span class="route-pill ${r === '69X' ? 'r69x' : 'r58'}" style="font-size:11.5px;padding:3px 7px">${esc(r)}</span>
             <span>To ${esc(sec.destName)}</span>
           </div>
           ${window.MBApp.alertBoxHtml(sec.alert)}
-          <div class="rm-bus-list">${renderBusRowsHtml(sec.arrivals, activeBusId)}</div>
+          <div class="rm-bus-list">${renderBusRowsHtml(shown, activeBusId)}</div>
+          ${extra > 0 ? `<button type="button" class="optin-btn" data-act="rmToggleMore" data-route="${esc(r)}">▸ Show ${extra} more ${esc(r)} bus${extra === 1 ? '' : 'es'}</button>` : (sec.arrivals.length > 2 && expandedRoutes[r] ? `<button type="button" class="optin-btn" data-act="rmToggleMore" data-route="${esc(r)}">▾ Show fewer ${esc(r)} buses</button>` : '')}
         </section>
-      `).join('');
+      `;
+      }).join('');
     } else {
       bodyHtml = `
         ${window.MBApp.alertBoxHtml(primary.alert)}
@@ -538,6 +547,15 @@ window.MBViewRouteMap = (() => {
 
       if (act === 'rmTogglePop') {
         patchState({ showGmapsModal: !isPopoverOpen(state) });
+        return;
+      }
+      if (act === 'rmToggleMore') {
+        const r = btn.dataset.route;
+        if (r === '69X' || r === '58') {
+          const cur = Object.assign({}, state.rmExpandedRoutes || {});
+          cur[r] = !cur[r];
+          patchState({ rmExpandedRoutes: cur });
+        }
         return;
       }
       if (act === 'rmProvider') {
