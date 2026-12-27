@@ -751,6 +751,7 @@ window.MBData = (() => {
     const srcList = STOPS[laneKey(route, dir)];
     if (!srcList) return null;
     const si = clamp(Number(idx) || 0, 0, srcList.length - 1);
+    if (si >= srcList.length - 1) return null;
     const srcStop = srcList[si];
     if (!srcStop) return null;
 

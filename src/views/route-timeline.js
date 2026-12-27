@@ -352,6 +352,7 @@ window.MBViewRouteTimeline = (() => {
       : `
           ${window.MBApp.alertBoxHtml(alert)}
           <div class="rt-arr-list">${renderArrRows(arrivals)}</div>
+          ${state.routeFilter === 'all' ? `<div class="rt-only-note">Only ${esc(sel.route)} stops here — pick a shared Cyberport, Bel-Air, Tin Wan, or Aberdeen stop to see both routes.</div>` : ''}
         `;
 
     return `

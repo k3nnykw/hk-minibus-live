@@ -270,6 +270,7 @@
 .rt-arr-where { font-size: 12px; font-weight: 600; color: var(--ink-1); }
 .rt-arr-sub { font-size: 11px; color: var(--ink-3); margin-top: 1px; }
 .rt-empty-arr { font-size: 13px; color: var(--ink-3); padding: 8px 0; }
+.rt-only-note { font-size: 11px; color: var(--ink-3); line-height: 1.4; }
 .rt-raw-wrap { border-top: 1px solid var(--border); padding-top: 10px; }
 .rt-raw-hdr { font-family: var(--font); font-size: 11px; font-weight: 700; color: var(--ink-2); margin-bottom: 3px; }
 

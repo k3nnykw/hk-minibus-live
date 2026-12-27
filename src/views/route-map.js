@@ -328,11 +328,10 @@ window.MBViewRouteMap = (() => {
         </section>
       `).join('');
     } else {
-      const otherRoute = sel.route === '69X' ? '58' : '69X';
       bodyHtml = `
         ${window.MBApp.alertBoxHtml(primary.alert)}
         <div style="display:flex;flex-direction:column;gap:7px">${renderBusRowsHtml(primary.arrivals, activeBusId)}</div>
-        ${state.routeFilter === 'all' ? `<div class="rm-only-note">Only ${esc(sel.route)} stops here — tap a ${esc(otherRoute)} stop on the map or pick a shared Cyberport/Bel-Air/Tin Wan/Aberdeen stop to see both.</div>` : ''}
+        ${state.routeFilter === 'all' ? `<div class="rm-only-note">Only ${esc(sel.route)} stops here — tap a shared Cyberport, Bel-Air, Tin Wan, or Aberdeen stop on the map to see both routes.</div>` : ''}
       `;
     }
 
