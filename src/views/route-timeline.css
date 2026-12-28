@@ -230,8 +230,8 @@
 .vtrack-jam-lbl.warn { color: #92400e; background: var(--c-warn-bg); border: 1px solid var(--c-warn-bd); }
 
 .vstop {
-  position: absolute; left: 0; right: 0; transform: translateY(-50%);
-  display: flex; align-items: center; gap: 8px;
+  position: absolute; left: 0; transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 8px;
   background: none; border: none; margin: 0; padding: 0;
   font-family: inherit; text-align: left; color: inherit; cursor: pointer;
   z-index: 4;
@@ -278,7 +278,7 @@
 .vbus {
   position: absolute; left: 0; right: 0; transform: translateY(-50%);
   display: flex; align-items: center; justify-content: flex-end;
-  z-index: 5; pointer-events: none;
+  z-index: 8; pointer-events: none;
 }
 .vbus-dot {
   position: absolute; left: 4.5px; width: 11px; height: 11px; border-radius: 50%;

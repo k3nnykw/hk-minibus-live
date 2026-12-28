@@ -534,9 +534,7 @@ window.MBViewRouteMap = (() => {
       bodyHtml = sections.map(sec => {
         const r = sec.stop.route;
         const compactList = defaultVisibleArrivals(sec.arrivals);
-        const hasSelBeyond = compactList.every(a => a.bus.id !== activeBusId)
-          && sec.arrivals.some(a => a.bus.id === activeBusId);
-        const showAll = !!expandedRoutes[r] || hasSelBeyond;
+        const showAll = !!expandedRoutes[r];
         const shown = showAll ? sec.arrivals : compactList;
         const extra = sec.arrivals.length - shown.length;
         return `
@@ -741,8 +739,15 @@ window.MBViewRouteMap = (() => {
     `;
   }
 
-  function selectBusById(id) {
-    patchState({ selectedBusId: id, expandedBusId: id });
+  function selectBusById(id, route) {
+    const patch = { selectedBusId: id, expandedBusId: id };
+    if (route === '69X' || route === '58') {
+      const app = window.MBApp;
+      const cur = Object.assign({}, (app && app.state && app.state.rmExpandedRoutes) || {});
+      cur[route] = true;
+      patch.rmExpandedRoutes = cur;
+    }
+    patchState(patch);
   }
 
   function resetGmapsLoader() {
@@ -1026,7 +1031,7 @@ window.MBViewRouteMap = (() => {
         const v = busVisual(b.route, ev || b);
         const lbl = `${b.route} · ${shortEta(ev)}${ev.role === 'loop' ? ' ↻' : ''}`;
         const prio = ev.role === 'direct' ? 920 : (ev.role === 'turnaround' ? 840 : 780);
-        registerPin(origLL, v.color, v.cls, v.bgStyle, lbl, prio, () => selectBusById(b.id));
+        registerPin(origLL, v.color, v.cls, v.bgStyle, lbl, prio, () => selectBusById(b.id, b.route));
       } else {
         const color = (b.bunched || b.slow) ? '#ea580c' : (isTurn ? '#d97706' : (b.route === '69X' ? '#047857' : '#0369a1'));
         const shortTag = b.route === '69X' ? '69' : '58';
@@ -1325,7 +1330,7 @@ window.MBViewRouteMap = (() => {
         const v = busVisual(b.route, ev || b);
         const lbl = `${b.route} · ${shortEta(ev)}${ev.role === 'loop' ? ' ↻' : ''}`;
         const prio = ev.role === 'direct' ? 920 : (ev.role === 'turnaround' ? 840 : 780);
-        registerPin(llArr, v.color, v.cls, v.bgStyle, lbl, prio, () => selectBusById(b.id));
+        registerPin(llArr, v.color, v.cls, v.bgStyle, lbl, prio, () => selectBusById(b.id, b.route));
       } else {
         const color = (b.bunched || b.slow) ? '#ea580c' : (isTurn ? '#d97706' : (b.route === '69X' ? '#047857' : '#0369a1'));
         const shortTag = b.route === '69X' ? '69' : '58';
