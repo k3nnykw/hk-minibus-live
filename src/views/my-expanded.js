@@ -7,6 +7,9 @@ window.MBViewMyExpanded = (() => {
   }
 
   function confidenceNote(a) {
+    if (a.role === 'loop') {
+      return 'Already passed your stop on its outbound run — it will finish the route and come back around on the return leg.';
+    }
     if (a.stalled) {
       return a.role === 'direct'
         ? 'Stuck in traffic on your side of the road — the arrival estimate will shift once it starts moving again.'
@@ -24,60 +27,208 @@ window.MBViewMyExpanded = (() => {
     return 'Real GPS bus still completing its return leg — driver break at the terminus varies between 1 and 4 min.';
   }
 
+  function etaTone(a) {
+    if (window.MBApp && typeof window.MBApp.etaTone === 'function') return window.MBApp.etaTone(a);
+    if (a.role === 'loop') return 'loop';
+    if (a.delayLevel === 'jam') return 'jam';
+    return a.conf || 'low';
+  }
+
+  function sigFor(a, asPill) {
+    if (window.MBApp && typeof window.MBApp.sigHtml === 'function') {
+      const html = window.MBApp.sigHtml(a, asPill);
+      if (html != null) return html;
+    }
+    if (a.role === 'loop') return '';
+    if (window.MBApp && typeof window.MBApp.confBadgeHtml === 'function') {
+      return window.MBApp.confBadgeHtml(a.conf, a.confLabel);
+    }
+    return `<span class="conf-badge ${esc(a.conf)}">${esc(a.confLabel || '')}</span>`;
+  }
+
+  function getTerritoryBay(dataset, route) {
+    const nowMs = Number.isFinite(Number(dataset.polledMs)) ? Number(dataset.polledMs) : Date.now();
+    let bay = null;
+    if (window.MBData && typeof window.MBData.getTerminusBay === 'function') {
+      try { bay = window.MBData.getTerminusBay(dataset, route, 'out', nowMs); } catch (_) { bay = null; }
+    }
+    if (!bay && dataset.terminusMemory && typeof dataset.terminusMemory === 'object') {
+      bay = dataset.terminusMemory[`${route}_out`] || null;
+    }
+    if (!bay || !bay.place) return null;
+    let agoMin = (bay.agoMin != null && Number.isFinite(Number(bay.agoMin))) ? Number(bay.agoMin) : null;
+    if (agoMin == null && Number.isFinite(Number(bay.arrivedMs))) {
+      agoMin = Math.max(0, Math.round((nowMs - Number(bay.arrivedMs)) / 60000));
+    }
+    if (agoMin == null || agoMin > 12) return null;
+    return { place: String(bay.place), agoMin: Math.max(0, Math.round(agoMin)) };
+  }
+
+  function tdCorridorFor(dataset, route) {
+    if (window.MBData && typeof window.MBData.getTdCorridor === 'function') {
+      try {
+        const direct = window.MBData.getTdCorridor(dataset, route, 'out');
+        if (direct && direct.text) return direct;
+      } catch (_) { /* fall through */ }
+    }
+    const corridors = dataset && dataset.tdTraffic && dataset.tdTraffic.routeCorridors;
+    if (corridors && corridors[route] && corridors[route].text) return corridors[route];
+    return null;
+  }
+
+  function statusTextFor(alert, counts) {
+    const bits = [];
+    if (counts.direct) bits.push(`${counts.direct} arriving`);
+    if (counts.turnaround) bits.push(`${counts.turnaround} returning`);
+    if (counts.loop) bits.push(`${counts.loop} on loop`);
+    if (bits.length) return bits.join(' · ');
+    if (alert && alert.title) return alert.title;
+    return 'Running normally';
+  }
+
+  function detailHtml(a, state, isSel) {
+    if (!isSel) return '';
+    return `
+      <div class="me-bus-detail">
+        <div class="me-detail-top">
+          <span class="me-detail-note"><strong>Confidence note:</strong> ${esc(confidenceNote(a))}</span>
+          <button type="button" class="optin-btn" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
+        </div>
+        ${state.showRaw ? `<div class="raw-drawer">${esc(a.bus.raw)}</div>` : ''}
+      </div>
+    `;
+  }
+
   function renderRouteCard(dataset, state, cfg) {
-    const arrivals = window.MBData.getStopArrivals(dataset, cfg.route, 'out', cfg.stopIdx).slice(0, 4);
+    const arrivals = window.MBData.getStopArrivals(dataset, cfg.route, 'out', cfg.stopIdx);
     const alert = window.MBData.getRouteAlert(dataset, cfg.route, 'out', cfg.stopIdx);
     const pillCls = cfg.route === '69X' ? 'r69x' : 'r58';
+    const sheetCls = cfg.route === '58' ? 's58' : 's69x';
 
-    const itemsHtml = arrivals.length
-      ? arrivals.map(a => {
-          const isSel = a.bus.id === state.expandedBusId;
-          const kindTxt = a.role === 'direct' ? 'On the way' : 'Turning around';
-          return `
-            <div class="me-bus-item ${isSel ? 'selected' : ''} ${(a.bunched || a.slow || a.stalled) ? 'warn-tint' : ''}">
-              <div class="me-bus-main"
-                   role="button" tabindex="0" aria-expanded="${isSel}"
-                   data-act="selectBus" data-id="${esc(a.bus.id)}">
-                <div class="me-eta-col">
-                  <div class="me-eta-val ${esc(a.conf)}">${esc(a.etaLabel)}</div>
-                  <div class="me-eta-kind">${kindTxt}</div>
-                </div>
-                <div class="me-bus-info">
-                  <div class="me-bus-where">${esc(a.where)}</div>
-                  <div class="me-bus-why">${esc(a.why)}</div>
-                </div>
-                <div class="me-badge-col">
-                  ${window.MBApp.confBadgeHtml(a.conf, a.confLabel)}
-                  <span class="me-chev" aria-hidden="true">▾</span>
-                </div>
-              </div>
-              ${isSel ? `
-                <div class="me-bus-detail">
-                  <div class="me-detail-top">
-                    <span class="me-detail-note"><strong>Confidence note:</strong> ${confidenceNote(a)}</span>
-                    <button type="button" class="optin-btn" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
-                  </div>
-                  ${state.showRaw ? `<div class="raw-drawer">${esc(a.bus.raw)}</div>` : ''}
-                </div>
-              ` : ''}
+    const primary = arrivals.filter(a => a.role !== 'loop');
+    const loops = arrivals.filter(a => a.role === 'loop');
+    const counts = {
+      direct: arrivals.filter(a => a.role === 'direct').length,
+      turnaround: arrivals.filter(a => a.role === 'turnaround').length,
+      loop: loops.length
+    };
+    const fleet = arrivals.length;
+    const hero = primary[0];
+    const restPrimary = primary.slice(1);
+    const td = tdCorridorFor(dataset, cfg.route);
+    const bay = getTerritoryBay(dataset, cfg.route);
+    const needsCallout = !!(alert && alert.kind !== 'ok');
+    const calloutCls = alert && alert.kind === 'jam' ? 'jam' : 'warn';
+    const tdCls = td ? (td.level === 'jam' ? 'jam' : (td.level === 'warn' ? 'warn' : 'ok')) : 'ok';
+
+    const heroHtml = hero ? (() => {
+      const isSel = hero.bus.id === state.expandedBusId;
+      return `
+        <div class="me-sheet-row hero-row ${isSel ? 'selected' : ''}">
+          <div class="me-bus-main hero-main"
+               role="button" tabindex="0" aria-expanded="${isSel}"
+               data-act="selectBus" data-id="${esc(hero.bus.id)}">
+            <div class="me-eta-col">
+              <div class="hero-eta ${esc(etaTone(hero))}">${esc(hero.etaLabel)}</div>
+              <div class="hero-kind">${hero.role === 'direct' ? 'On your side' : 'Turning around'}</div>
             </div>
-          `;
-        }).join('')
+            <div class="hero-right">
+              <div class="hero-where">${esc(hero.where)}</div>
+              <div class="hero-why">${esc(hero.why)}</div>
+              <div class="hero-sig">${sigFor(hero, true)}</div>
+            </div>
+          </div>
+          ${detailHtml(hero, state, isSel)}
+        </div>
+      `;
+    })() : '';
+
+    const rowHtml = a => {
+      const isSel = a.bus.id === state.expandedBusId;
+      const kindTxt = a.role === 'direct' ? 'On your side' : 'Turning around';
+      return `
+        <div class="me-sheet-row bus-row ${isSel ? 'selected' : ''}">
+          <div class="me-bus-main row-main"
+               role="button" tabindex="0" aria-expanded="${isSel}"
+               data-act="selectBus" data-id="${esc(a.bus.id)}">
+            <div class="me-eta-col">
+              <div class="bus-eta ${esc(etaTone(a))}">${esc(a.etaLabel)}</div>
+              <div class="bus-kind">${kindTxt}</div>
+            </div>
+            <div class="me-bus-info">
+              <div class="bus-where">${esc(a.where)}</div>
+              <div class="bus-why">${esc(a.why)}</div>
+            </div>
+            <div class="me-badge-col">
+              ${sigFor(a, false)}
+              <span class="me-chev" aria-hidden="true">▾</span>
+            </div>
+          </div>
+          ${detailHtml(a, state, isSel)}
+        </div>
+      `;
+    };
+
+    const loopHtml = a => {
+      const isSel = a.bus.id === state.expandedBusId;
+      return `
+        <div class="me-sheet-row bus-row loop-row ${isSel ? 'selected' : ''}">
+          <div class="me-bus-main row-main loop-main"
+               role="button" tabindex="0" aria-expanded="${isSel}"
+               data-act="selectBus" data-id="${esc(a.bus.id)}">
+            <div class="me-eta-col">
+              <div class="bus-eta loop">${esc(a.etaLabel)}</div>
+            </div>
+            <div class="me-bus-info">
+              <div class="bus-where">${esc(a.where)}</div>
+              <div class="bus-why">${esc(a.why)}</div>
+            </div>
+          </div>
+          ${detailHtml(a, state, isSel)}
+        </div>
+      `;
+    };
+
+    const bodyHtml = arrivals.length
+      ? `${heroHtml}${restPrimary.map(rowHtml).join('')}${loops.length ? `
+          <div class="me-subhead"><span>Further back on loop</span><span>Passed Phase 2</span></div>
+          ${loops.map(loopHtml).join('')}
+        ` : ''}`
       : `<div class="me-empty">No live GPS minibuses tracked on Route ${cfg.route} right now.</div>`;
 
     return `
-      <section class="me-route-card">
-        <div class="me-card-top">
-          <div class="me-route-id">
-            <span class="route-pill ${pillCls}">${cfg.route}</span>
-            <div>
-              <div class="me-dest">To ${cfg.dest}</div>
-              <div class="me-stop-note">${cfg.sub}</div>
+      <section class="me-sheet ${sheetCls}">
+        <div class="me-sheet-head">
+          <div class="me-sheet-head-top">
+            <div class="me-sheet-route">
+              <span class="r-code ${pillCls}">${cfg.route}</span>
+              <span class="me-dest">To ${cfg.dest}</span>
             </div>
+            <span class="me-fleet"><span class="me-dot live"></span>${fleet} GPS active</span>
           </div>
+          ${alert && alert.kind === 'ok' ? `
+            <div class="sheet-status">
+              <span class="sheet-status-msg"><span class="me-dot live"></span>${esc(statusTextFor(alert, counts))}</span>
+              ${td ? `<span class="td-speed ${tdCls}">TD · ${esc(td.text)}</span>` : ''}
+            </div>
+          ` : ''}
         </div>
-        ${window.MBApp.alertBoxHtml(alert)}
-        <div class="me-bus-list">${itemsHtml}</div>
+        ${needsCallout ? `
+          <div class="sheet-callout ${calloutCls}" role="status">
+            <span class="sheet-callout-left"><span class="me-dot ${calloutCls}"></span>${esc(alert.title)}</span>
+            ${td ? `<span class="td-speed ${tdCls}">TD · ${esc(td.text)}</span>` : ''}
+          </div>
+        ` : ''}
+        ${bay ? `
+          <div class="me-term-row">
+            <div>
+              <div class="me-term-title">At ${esc(bay.place.replace(/\s+Terminus$/i, ''))}? · Arrived ~${bay.agoMin}m ago</div>
+              <div class="me-term-sub">Watched a live GPS bus enter the terminus ${bay.agoMin} min ago — clears on departure</div>
+            </div>
+            <span class="me-term-pill">Observed</span>
+          </div>
+        ` : ''}
+        ${bodyHtml}
       </section>
     `;
   }
