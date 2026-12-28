@@ -133,10 +133,8 @@
 .rm-panel-body {
   flex: 1;
   overflow-y: auto;
-  padding: 13px 15px 16px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
 }
 .rm-panel-body::-webkit-scrollbar { width: 5px; }
 .rm-panel-body::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
@@ -189,43 +187,74 @@
 .rm-stop-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
 .rm-route-pills { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
-.rm-route-sec {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 11px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--surface);
-}
-.rm-route-sec-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--ink-1);
-}
-.rm-bus-list { display: flex; flex-direction: column; gap: 7px; }
-.rm-only-note { font-size: 11px; color: var(--ink-3); line-height: 1.4; }
-
-.rm-bus-row {
+/* Flat hairline sidebar sections (no nested card-in-card boxes) */
+.rm-sec { display: flex; flex-direction: column; }
+.rm-sec + .rm-sec { border-top: 1px solid var(--hairline-strong); }
+.rm-sec-head {
+  padding: 11px 16px 8px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 11px;
-  border-radius: 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+}
+.rm-sec-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-1);
+  min-width: 0;
+}
+.rm-sec-fleet { font-size: 11px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.rm-td-bar {
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rm-td-bar.warn { color: #92400e; background: var(--c-warn-bg); border-bottom-color: var(--c-warn-bd); font-weight: 700; }
+.rm-td-bar.jam  { color: var(--c-jam); background: var(--c-jam-bg); border-bottom-color: var(--c-jam-bd); font-weight: 700; }
+.rm-rows { display: flex; flex-direction: column; }
+.rm-row {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   cursor: pointer;
 }
-.rm-bus-row:hover { background: var(--surface-3); }
-.rm-bus-row.selected { background: var(--c-home-soft); border-color: var(--c-home-bd); }
-.rm-bus-eta { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.rm-bus-eta.high { color: var(--c-hi); }
-.rm-bus-eta.med  { color: var(--c-med); }
-.rm-bus-eta.low  { color: var(--c-lo); }
+.rm-row:hover { background: var(--surface-3); }
+.rm-row .sig-group { flex-shrink: 0; flex-wrap: nowrap; }
+.rm-row:last-child { border-bottom: none; }
+.rm-row.term {
+  border-left: 3.5px solid var(--c-term);
+  padding-left: 12.5px;
+  background: var(--c-term-bg);
+  border-bottom-color: var(--c-term-bd);
+  cursor: default;
+}
+.rm-row.loop { background: var(--surface-subtle); }
+.rm-row.selected { background: var(--c-home-soft); }
+.rm-eta { font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ink-1); white-space: nowrap; }
+.rm-eta.high { color: var(--c-hi); }
+.rm-eta.med  { color: var(--c-med); }
+.rm-eta.jam  { color: var(--c-jam); }
+.rm-eta.low  { color: var(--c-lo); }
+.rm-eta.term { color: var(--c-term); }
+.rm-row.loop .rm-eta { font-size: 13px; font-weight: 650; color: var(--ink-2); }
+.rm-where { font-size: 12px; color: var(--ink-2); margin-top: 1px; }
+.rm-empty-row { padding: 10px 16px; font-size: 12.5px; color: var(--ink-3); }
+.rm-only-note { padding: 8px 16px 10px; font-size: 11px; color: var(--ink-3); line-height: 1.4; }
+.rm-more-wrap { padding: 6px 16px 10px; border-top: 1px solid var(--hairline); }
+.rm-raw-wrap { padding: 8px 16px 12px; border-top: 1px solid var(--hairline-strong); }
 
 /* Self-contained Map Legend (zero cross-view CSS dependency!) */
 .rm-legend {
@@ -233,20 +262,29 @@
   bottom: 16px;
   right: 14px;
   z-index: 410;
+  max-width: calc(100% - 400px);
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
-  border-radius: 11px;
-  padding: 7px 12px;
+  border-radius: 14px;
+  padding: 6px 13px;
   box-shadow: var(--shadow-md);
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   font-size: 11.5px;
   color: var(--ink-2);
   font-weight: 600;
 }
 .rm-leg-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.rm-leg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.rm-leg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.rm-legend .leg-bar {
+  display: inline-block;
+  width: 14px;
+  height: 4px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
 
 /* Google Maps Key Settings Popover (light mode, consumer-friendly) */
 .rm-gmaps-pop {
@@ -441,27 +479,82 @@
 .rm-state-title { font-size: 15px; font-weight: 800; color: var(--ink-1); }
 .rm-state-sub { font-size: 12.5px; font-weight: 500; color: var(--ink-2); margin-top: 5px; }
 
-/* Bus ETA pills / subtle non-serving dots (shared by Leaflet DivIcon and Google OverlayView) */
-.mb-bus-pin {
+/* Map pins: single marker-local wrap with anchor dot + SVG leader + pill (zero desync!) */
+.mb-pin-wrap {
+  position: relative;
+  width: 0;
+  height: 0;
+  isolation: isolate;
+}
+.mb-pin-leader,
+.leaflet-pane svg.mb-pin-leader {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+.mb-anchor-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
+  z-index: 2;
+}
+.mb-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  color: #ffffff;
-  font-family: var(--font);
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-  border: 2px solid #ffffff;
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.28);
+  width: max-content;
   transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-family: var(--font);
+  font-size: 10.5px;
+  font-weight: 750;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
   cursor: pointer;
 }
-.mb-bus-pin.selected {
-  box-shadow: 0 0 0 3px #6d28d9, 0 4px 14px rgba(15, 23, 42, 0.34);
+.mb-pin.direct { color: #ffffff; border: 2px solid #ffffff; }
+.mb-pin.direct.warn-ring {
+  border-color: #fde68a;
+  box-shadow: 0 0 0 1.5px #d97706, 0 2px 8px rgba(15, 23, 42, 0.22);
 }
-.mb-bus-pin.turn { border-style: dashed; }
+.mb-pin.turn {
+  background: var(--c-warn-bg);
+  color: #92400e;
+  border: 1.8px solid #d97706;
+}
+.mb-pin.jam {
+  background: var(--c-jam-bg);
+  color: var(--c-jam);
+  border: 1.8px solid var(--c-jam-stroke);
+}
+.mb-pin.loop {
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--ink-2);
+  border: 1.5px solid #94a3b8;
+  font-size: 10px;
+}
+.mb-pin.term {
+  background: var(--c-term-bg);
+  color: var(--c-term);
+  border: 1.5px dashed var(--c-term);
+  font-size: 10px;
+}
 
 .mb-bus-dot {
   width: 18px;
@@ -482,33 +575,42 @@
 }
 .mb-bus-dot:hover { opacity: 1; }
 
-/* Dedicated high-zIndex selected boarding stop beacon + permanent badge */
+/* Dedicated high-zIndex selected boarding stop: label extends WEST into open water */
 .mb-sel-stop {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform: translate(-50%, -100%);
+  position: relative;
+  width: 0;
+  height: 0;
+  isolation: isolate;
   pointer-events: none;
 }
 .mb-sel-stop-lbl {
-  background: #5b21b6;
+  position: absolute;
+  left: -10px;
+  top: 0;
+  transform: translate(-100%, -50%);
+  background: var(--ink-1);
   color: #ffffff;
   font-family: var(--font);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 9px;
+  font-size: 10.5px;
+  font-weight: 750;
+  padding: 2.5px 8px;
   border-radius: 999px;
   white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(91, 33, 182, 0.35);
-  margin-bottom: 4px;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.30);
+  z-index: 3;
 }
 .mb-sel-stop-pin {
-  width: 16px;
-  height: 16px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: #6d28d9;
-  border: 3px solid #ffffff;
-  box-shadow: 0 0 0 4px rgba(109, 40, 217, 0.24), 0 3px 8px rgba(15, 23, 42, 0.3);
+  transform: translate(-50%, -50%);
+  background: var(--c-home);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(109, 40, 217, 0.24), 0 2px 6px rgba(15, 23, 42, 0.35);
+  z-index: 2;
 }
 
 .mb-stop-label {
@@ -527,6 +629,16 @@
   background: rgba(255, 255, 255, 0.82) !important;
 }
 .gm-style .gm-style-cc { font-family: var(--font) !important; }
+
+@media (max-width: 920px) {
+  .rm-panel { width: 304px; }
+  .rm-legend {
+    max-width: calc(100% - 344px);
+    flex-wrap: wrap;
+    border-radius: 12px;
+    gap: 6px 12px;
+  }
+}
 
 @media (max-width: 768px) {
   .rm-top-left { top: 10px; left: 10px; }
@@ -550,7 +662,7 @@
     transform: none;
     max-width: none;
   }
-  .mb-bus-pin {
+  .mb-pin {
     font-size: 10px;
     padding: 2px 7px;
   }

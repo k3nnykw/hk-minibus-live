@@ -26,7 +26,6 @@ window.MBViewRouteMap = (() => {
   let gmPolylines = [];
   let gmBusOverlays = [];
   let gmProjectionOverlay = null;
-  let anchorLayers = [];
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -83,63 +82,252 @@ window.MBViewRouteMap = (() => {
     return !!(state && state.showGmapsModal);
   }
 
-  // Shared non-cumulative screen-space collision solver for Leaflet + Google Maps pills.
-  // entries: [{ id, etaMin, labelLen, origPt }]. Returns an array of {dx, dy} aligned with entries.
-  function computeMarkerOffsets(entries, selPt, activeBusId, mobile) {
-    const pillHH = mobile ? 14 : 15;
-    const selHW = mobile ? 40 : 46, selHH = mobile ? 15 : 16;
+  // ── Shared presentation helpers (mirror app.js, with safe fallbacks) ──
+  function etaTone(item) {
+    if (window.MBApp && typeof window.MBApp.etaTone === 'function') return window.MBApp.etaTone(item);
+    if (item && item.delayLevel === 'jam') return 'jam';
+    return (item && item.conf) || 'low';
+  }
+
+  function sigHtml(item, asPill) {
+    if (window.MBApp && typeof window.MBApp.sigHtml === 'function') return window.MBApp.sigHtml(item, asPill);
+    if (!item || item.conf === 'loop') return '';
+    if (item.conf === 'term') {
+      return asPill ? '<span class="sig-pill term">Observed</span>' : '<span class="sig term">Observed</span>';
+    }
+    const c = (item.conf === 'high' || item.conf === 'med' || item.conf === 'low') ? item.conf : 'low';
+    const core = `<span class="sig ${c}"><span class="sig-bars"><i></i><i></i><i></i></span>${esc(item.confLabel || '')}</span>`;
+    const sig = asPill ? `<span class="sig-pill ${c}">${core}</span>` : core;
+    const delay = item.delayTag
+      ? `<span class="delay-tag ${item.delayLevel === 'jam' ? 'jam' : 'warn'}">${esc(item.delayTag)}</span>`
+      : '';
+    return `<span class="sig-group">${sig}${delay}</span>`;
+  }
+
+  function busVisual(route, b) {
+    let v = null;
+    if (window.MBApp && typeof window.MBApp.busVisual === 'function') {
+      try { v = window.MBApp.busVisual(route, b); } catch (_) { v = null; }
+    }
+    if (!v) {
+      const routeCol = route === '69X' ? '#047857' : '#0369a1';
+      if (b && b.role === 'direct') {
+        v = { cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct', color: routeCol };
+      } else if (b && b.delayLevel === 'jam') {
+        v = { cls: 'jam', color: '#dc2626' };
+      } else if (b && b.role === 'turnaround') {
+        v = { cls: 'turn', color: '#d97706' };
+      } else {
+        v = { cls: 'loop', color: '#64748b' };
+      }
+    }
+    const cls = v.cls || '';
+    const color = v.color || v.dotColor || (route === '69X' ? '#047857' : '#0369a1');
+    const bgStyle = /^direct\b/.test(cls) ? `style="background:${color}"` : '';
+    return { cls, color, bgStyle };
+  }
+
+  function shortEta(ev) {
+    if (!ev) return '';
+    if (ev.shortEta) return String(ev.shortEta);
+    const lbl = String(ev.etaLabel || '');
+    if (lbl === 'Arriving') return 'Now';
+    return lbl.replace(/\s*min\b/i, 'm');
+  }
+
+  function normalizeBay(e, ds) {
+    if (!e) return null;
+    const place = String(e.place || e.placeName || '').trim();
+    if (!place) return null;
+    const base = ds && Number.isFinite(Number(ds.polledMs)) ? Number(ds.polledMs) : Date.now();
+    const arrived = Number(e.arrivedMs);
+    const agoMin = Number.isFinite(arrived)
+      ? Math.max(0, Math.round((base - arrived) / 60000))
+      : Math.max(0, Math.round(Number(e.agoMin) || 0));
+    const placeShort = e.placeShort || place.replace(/\s+Terminus$/i, '');
+    let lat = Number(e.lat);
+    let lon = Number(e.lon != null ? e.lon : e.lng);
+    if (Array.isArray(e.ll)) { lat = Number(e.ll[0]); lon = Number(e.ll[1]); }
+    const validLL = Number.isFinite(lat) && Number.isFinite(lon);
+    return { place, placeShort, agoMin, lat, lon, validLL };
+  }
+
+  function resolveTerminusBay(ds, route, dir) {
+    if (!ds) return null;
+    if (window.MBData && typeof window.MBData.getTerminusBay === 'function') {
+      try {
+        const b = window.MBData.getTerminusBay(ds, route, dir);
+        if (b) { const n = normalizeBay(b, ds); if (n) return n; }
+      } catch (_) { /* fall through to raw memory */ }
+    }
+    const mem = ds.terminusMemory;
+    if (!mem || typeof mem !== 'object') return null;
+    const direct = mem[`${route}_${dir}`];
+    if (direct) { const n = normalizeBay(direct, ds); if (n) return n; }
+    for (const k of Object.keys(mem)) {
+      const e = mem[k];
+      if (!e) continue;
+      if (e.route === route && (e.forDir || e.dir) === dir) {
+        const n = normalizeBay(e, ds);
+        if (n) return n;
+      }
+    }
+    return null;
+  }
+
+  function getTdCorridor(ds, route) {
+    const t = ds && ds.tdTraffic;
+    const c = t && t.routeCorridors && t.routeCorridors[route];
+    return c && c.text ? c : null;
+  }
+
+  function pinHtml(id, lid, color, cls, bgStyle, label) {
+    return `<div class="mb-pin-wrap">`
+      + `<svg class="mb-pin-leader" aria-hidden="true"><line id="${lid}" x1="0" y1="0" x2="0" y2="0" stroke="${color}" stroke-width="1.5" stroke-dasharray="2.5 2.5" opacity="0"/></svg>`
+      + `<div class="mb-anchor-dot" style="background:${color}"></div>`
+      + `<div class="mb-pin ${cls}" id="${id}" ${bgStyle}>${esc(label)}</div>`
+      + `</div>`;
+  }
+
+  // Exact Liang–Barsky segment-vs-AABB intersection starting just outside the pin's own 6px anchor dot
+  function segHitsBox(x1, y1, x2, y2, box) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return false;
+    let t0 = Math.min(0.9, 6 / len), t1 = 1.0;
+    const minX = box.x - box.w / 2, maxX = box.x + box.w / 2;
+    const minY = box.y - box.h / 2, maxY = box.y + box.h / 2;
+    const clip = (p, q) => {
+      if (Math.abs(p) < 1e-9) return q >= 0;
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+      return true;
+    };
+    return clip(-dx, x1 - minX) && clip(dx, maxX - x1) && clip(-dy, y1 - minY) && clip(dy, maxY - y1) && t0 <= t1;
+  }
+
+  function segHitsSeg(ax, ay, bx, by, cx, cy, dx, dy) {
+    const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+    return (ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)) &&
+           (ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy));
+  }
+
+  // Screen-space collision declutterer using marker-local SVG leaders (shared by Leaflet + Google Maps)
+  function runDeclutter(opts) {
+    const { toPt, size, compact, panelRight, homeLL, items } = opts;
+    if (!toPt || !size || !size.x || !size.y || !items || !items.length) return;
+    let homePt;
+    try { homePt = toPt(homeLL); } catch (_) { homePt = null; }
+    if (!homePt) return;
+
+    const bounds = {
+      left: panelRight,
+      right: size.x - 8,
+      top: 12,
+      bottom: compact ? size.y - 280 : size.y - 46
+    };
+    const lblEl = document.querySelector('.mb-sel-stop-lbl');
+    const lblW = (lblEl && lblEl.offsetWidth) ? lblEl.offsetWidth : 116;
     const placed = [
-      { cx: selPt.x, cy: selPt.y, hw: 7, hh: 6, sel: true },
-      { cx: selPt.x, cy: selPt.y - (mobile ? 28 : 30), hw: selHW, hh: selHH, sel: true }
+      { id: '__home_lbl', x: homePt.x - 10 - lblW / 2, y: homePt.y, w: lblW + 10, h: 24 },
+      { id: '__home_dot', x: homePt.x, y: homePt.y, w: 16, h: 16 }
     ];
-    const xs = mobile ? [0, 32, -32, 66, -66, 98, -98] : [0, 36, -36, 72, -72, 108, -108];
-    const ys = mobile ? [0, -28, 28, -56, 56, -84, 84] : [0, -30, 30, -60, 60];
-    const candidates = [];
-    for (const dx of xs) for (const dy of ys) candidates.push([dx, dy]);
-    candidates.sort((a, b) => (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]));
+    const allAnchorBoxes = [];
+    for (const item of items) {
+      let p;
+      try { p = toPt(item.ll); } catch (_) { p = null; }
+      allAnchorBoxes.push(p ? { id: item.id, x: p.x, y: p.y, w: 10, h: 10 } : null);
+    }
+    const validAnchors = allAnchorBoxes.filter(Boolean);
+    const placedLeaders = [];
+    const placedCorridor = [];
+    const sorted = [...items].sort((a, b) => (b.ll[0] - a.ll[0]) || (b.prio - a.prio));
+    const offsets = [
+      [0, -20], [0, 22], [68, 0], [-68, 0],
+      [66, -24], [-66, -24], [66, 26], [-66, 26],
+      [0, -46], [0, 48], [98, 0], [-98, 0],
+      [98, -28], [-98, -28], [98, 30], [-98, 30],
+      [58, -54], [-58, -54], [58, 56], [-58, 56],
+      [120, -46], [-120, -46], [120, 48], [-120, 48],
+      [0, -74], [0, 76], [136, 0], [-136, 0],
+      [98, -72], [-98, -72], [98, 74], [-98, 74],
+      [136, -64], [-136, -64], [136, 66], [-136, 66],
+      [0, -100], [0, 102]
+    ];
 
-    const ordered = entries.slice().sort((a, b) => {
-      const aa = a.id === activeBusId ? 0 : 1;
-      const bb = b.id === activeBusId ? 0 : 1;
-      if (aa !== bb) return aa - bb;
-      return (a.etaMin == null ? Infinity : a.etaMin) - (b.etaMin == null ? Infinity : b.etaMin);
-    });
-
-    function overlapScore(cx, cy, hw) {
-      let any = 0, sel = 0;
-      for (const r of placed) {
-        const ox = (hw + r.hw) - Math.abs(cx - r.cx);
-        const oy = (pillHH + r.hh) - Math.abs(cy - r.cy);
-        if (ox > 0 && oy > 0) {
-          const area = ox * oy;
-          any += area;
-          if (r.sel) sel += area;
+    for (const item of sorted) {
+      const node = document.getElementById(item.id);
+      const lineEl = document.getElementById(item.lid);
+      if (!node) continue;
+      let pt;
+      try { pt = toPt(item.ll); } catch (_) { pt = null; }
+      if (!pt) continue;
+      // Off-screen skip: never clamp hidden pins onto the viewport edge
+      if (pt.x < bounds.left - 12 || pt.x > bounds.right + 12 || pt.y < bounds.top - 12 || pt.y > bounds.bottom + 12) {
+        node.style.left = '0px';
+        node.style.top = '-20px';
+        if (lineEl) lineEl.setAttribute('opacity', '0');
+        continue;
+      }
+      const w = (node.offsetWidth || 86) + 8;
+      const h = (node.offsetHeight || 24) + 6;
+      const otherAnchors = validAnchors.filter(a => a.id !== item.id);
+      const nearCorridor = Math.abs(pt.x - homePt.x) < 42;
+      let best = null, bestScore = Infinity;
+      for (const [dx, dy] of offsets) {
+        const cx = Math.min(bounds.right - w / 2, Math.max(bounds.left + w / 2, pt.x + dx));
+        const cy = Math.min(bounds.bottom - h / 2, Math.max(bounds.top + h / 2, pt.y + dy));
+        const collides = placed.some(p =>
+          Math.abs(cx - p.x) < (w + p.w) / 2 && Math.abs(cy - p.y) < (h + p.h) / 2
+        ) || otherAnchors.some(a =>
+          Math.abs(cx - a.x) < (w + a.w) / 2 && Math.abs(cy - a.y) < (h + a.h) / 2
+        );
+        if (collides) continue;
+        const dist = Math.hypot(cx - pt.x, cy - pt.y);
+        const crossesBox = placed.some(p => segHitsBox(pt.x, pt.y, cx, cy, p)) ? 260 : 0;
+        const crossesDot = otherAnchors.some(a => segHitsBox(pt.x, pt.y, cx, cy, a)) ? 220 : 0;
+        const crossesLine = placedLeaders.some(l => segHitsSeg(pt.x, pt.y, cx, cy, l.x1, l.y1, l.x2, l.y2)) ? 1200 : 0;
+        const homeOrderPen = nearCorridor && ((item.ll[0] > homeLL[0] && cy > homePt.y + 8) || (item.ll[0] < homeLL[0] && cy < homePt.y - 8)) ? 120 : 0;
+        const sibOrderPen = placedCorridor.some(s =>
+          Math.abs(pt.x - s.ptX) < 20 && ((item.ll[0] < s.lat && cy < s.cy - 4) || (item.ll[0] > s.lat && cy > s.cy + 4))
+        ) ? 320 : 0;
+        const score = dist + crossesBox + crossesDot + crossesLine + homeOrderPen + sibOrderPen;
+        if (score < bestScore) { bestScore = score; best = { x: cx, y: cy }; }
+      }
+      if (!best) {
+        best = {
+          x: Math.min(bounds.right - w / 2, Math.max(bounds.left + w / 2, pt.x)),
+          y: Math.min(bounds.bottom - h / 2, Math.max(bounds.top + h / 2, pt.y - 24))
+        };
+      }
+      placed.push({ x: best.x, y: best.y, w, h });
+      placedCorridor.push({ ptX: pt.x, lat: item.ll[0], cy: best.y });
+      const rx = best.x - pt.x, ry = best.y - pt.y;
+      if (Math.hypot(rx, ry) > 12) placedLeaders.push({ x1: pt.x, y1: pt.y, x2: best.x, y2: best.y });
+      node.style.left = rx.toFixed(1) + 'px';
+      node.style.top = ry.toFixed(1) + 'px';
+      if (lineEl) {
+        if (Math.hypot(rx, ry) > 12) {
+          lineEl.setAttribute('x2', rx.toFixed(1));
+          lineEl.setAttribute('y2', ry.toFixed(1));
+          lineEl.setAttribute('opacity', '0.8');
+        } else {
+          lineEl.setAttribute('opacity', '0');
         }
       }
-      return { any, score: any + sel * 9 };
     }
-
-    const out = new Array(entries.length).fill(null).map(() => ({ dx: 0, dy: 0 }));
-    for (const item of ordered) {
-      const idx = entries.indexOf(item);
-      const hw = Math.max(mobile ? 32 : 36, Math.ceil((item.labelLen || 8) * (mobile ? 3.4 : 3.6)) + 10);
-      const orig = item.origPt;
-      const origSouth = orig.y >= selPt.y - 4;
-      let best = null;
-      for (const [dx, dy] of candidates) {
-        const cx = orig.x + dx, cy = orig.y + dy;
-        const s = overlapScore(cx, cy, hw);
-        const flipped = origSouth ? (cy < selPt.y - 6) : (cy > selPt.y + 6);
-        const dist = dx * dx + dy * dy;
-        const cost = s.score * 1000 + (flipped ? 50000 : 0) + dist;
-        if (!best || cost < best.cost) best = { dx, dy, cx, cy, cost, any: s.any, flipped };
-        if (s.any === 0 && !flipped) break;
-      }
-      placed.push({ cx: best.cx, cy: best.cy, hw, hh: pillHH, sel: false });
-      out[idx] = { dx: best.dx, dy: best.dy };
-    }
-    return out;
   }
+
+  function defaultVisibleArrivals(arrivals) {
+    if (arrivals.length <= 4) return arrivals.slice();
+    const prim = arrivals.filter(a => a.role !== 'loop');
+    const loops = arrivals.filter(a => a.role === 'loop');
+    if (!prim.length) return arrivals.slice(0, 4);
+    const chosen = new Set([...prim.slice(0, 3), ...loops.slice(0, 1)]);
+    return arrivals.filter(a => chosen.has(a));
+  }
+
 
   // Persist provider via app.js + localStorage so reload never desyncs.
   function persistProvider(val, showModal) {
@@ -192,12 +380,6 @@ window.MBViewRouteMap = (() => {
     if (gmProjectionOverlay) { try { gmProjectionOverlay.setMap(null); } catch (_) { /* ignore */ } }
     gmBusOverlays = [];
     gmProjectionOverlay = null;
-    anchorLayers.forEach(l => {
-      try {
-        if (mapInst && mapKind === 'leaflet' && typeof mapInst.removeLayer === 'function') mapInst.removeLayer(l);
-      } catch (_) { /* ignore */ }
-    });
-    anchorLayers = [];
     if (mapInst) {
       try {
         if (mapKind === 'leaflet' && typeof mapInst.remove === 'function') mapInst.remove();
@@ -276,17 +458,23 @@ window.MBViewRouteMap = (() => {
   }
 
   function renderBusRowsHtml(arrivals, activeBusId) {
-    if (!arrivals.length) return `<div style="font-size:12.5px;color:var(--ink-3);padding:6px 0">No incoming GPS buses currently tracked for this stop.</div>`;
-    return arrivals.map(a => `
-      <div class="rm-bus-row ${a.bus.id === activeBusId ? 'selected' : ''}" role="button" tabindex="0" data-act="selectBus" data-id="${esc(a.bus.id)}">
-        <div style="min-width:0;flex:1">
-          <div class="rm-bus-eta ${esc(a.conf)}">${esc(a.etaLabel)}</div>
-          <div style="font-size:12px;font-weight:600;color:var(--ink-1)">${esc(a.where)}</div>
-          <div style="font-size:11px;color:var(--ink-3)">${a.role === 'direct' ? 'On your side' : 'Turning around first'}</div>
+    if (!arrivals.length) return `<div class="rm-empty-row">No incoming GPS buses currently tracked for this stop.</div>`;
+    return arrivals.map(a => {
+      const isLoop = a.role === 'loop';
+      const tone = isLoop ? 'loop' : etaTone(a);
+      const sig = isLoop
+        ? `<span class="sig-group"><span class="sig loop">↻ Full loop</span></span>`
+        : sigHtml(a, false);
+      return `
+      <div class="rm-row ${isLoop ? 'loop' : ''} ${a.bus.id === activeBusId ? 'selected' : ''}" role="button" tabindex="0" data-act="selectBus" data-id="${esc(a.bus.id)}">
+        <div style="min-width:0">
+          <div class="rm-eta ${esc(tone)}">${esc(a.etaLabel)}</div>
+          <div class="rm-where">${esc(a.where)}</div>
         </div>
-        ${window.MBApp.confBadgeHtml(a.conf, a.confLabel)}
+        ${sig}
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   function renderStopPanelBody(state) {
@@ -302,7 +490,8 @@ window.MBViewRouteMap = (() => {
         stopObj: list[stop.idx] || list[0],
         destName: list[list.length - 1].short,
         arrivals: window.MBData.getStopArrivals(ds, stop.route, stop.dir, stop.idx),
-        alert: window.MBData.getRouteAlert(ds, stop.route, stop.dir, stop.idx)
+        bay: resolveTerminusBay(ds, stop.route, stop.dir),
+        td: getTdCorridor(ds, stop.route)
       };
     });
 
@@ -315,37 +504,69 @@ window.MBViewRouteMap = (() => {
     const destName = primary.destName;
     const companionSection = sections[1] || null;
 
+    function sectionHead(sec) {
+      const r = sec.stop.route;
+      return `
+        <div class="rm-sec-head">
+          <span class="rm-sec-route">
+            <span class="r-code sm ${r === '69X' ? 'r69x' : 'r58'}">${esc(r)}</span>
+            <span>To ${esc(sec.destName)}</span>
+          </span>
+          <span class="rm-sec-fleet">${sec.arrivals.length} active</span>
+        </div>`;
+    }
+    function tdBar(sec) {
+      if (!sec.td) return '';
+      const cls = sec.td.level === 'jam' ? 'jam' : (sec.td.level === 'warn' ? 'warn' : '');
+      return `<div class="rm-td-bar ${cls}"><span class="dot ${cls || 'live'}"></span><span>TD live · ${esc(sec.td.text)}</span></div>`;
+    }
+    function bayRow(sec) {
+      if (!sec.bay) return '';
+      return `
+        <div class="rm-row term">
+          <div style="min-width:0">
+            <div class="rm-eta term">At ${esc(sec.bay.placeShort)}? (~${sec.bay.agoMin}m)</div>
+            <div class="rm-where">Observed entering terminus</div>
+          </div>
+          ${sigHtml({ conf: 'term' }, false)}
+        </div>`;
+    }
+
     let bodyHtml;
     if (companionSection) {
       const expandedRoutes = state.rmExpandedRoutes || {};
       bodyHtml = sections.map(sec => {
         const r = sec.stop.route;
-        const hasSelBeyond = sec.arrivals.slice(2).some(a => a.bus.id === activeBusId);
+        const compactList = defaultVisibleArrivals(sec.arrivals);
+        const hasSelBeyond = compactList.every(a => a.bus.id !== activeBusId)
+          && sec.arrivals.some(a => a.bus.id === activeBusId);
         const showAll = !!expandedRoutes[r] || hasSelBeyond;
-        const shown = showAll ? sec.arrivals : sec.arrivals.slice(0, 2);
+        const shown = showAll ? sec.arrivals : compactList;
         const extra = sec.arrivals.length - shown.length;
         return `
-        <section class="rm-route-sec">
-          <div class="rm-route-sec-head">
-            <span class="route-pill ${r === '69X' ? 'r69x' : 'r58'}" style="font-size:11.5px;padding:3px 7px">${esc(r)}</span>
-            <span>To ${esc(sec.destName)}</span>
-          </div>
-          ${window.MBApp.alertBoxHtml(sec.alert)}
-          <div class="rm-bus-list">${renderBusRowsHtml(shown, activeBusId)}</div>
-          ${extra > 0 ? `<button type="button" class="optin-btn" data-act="rmToggleMore" data-route="${esc(r)}">▸ Show ${extra} more ${esc(r)} bus${extra === 1 ? '' : 'es'}</button>` : (sec.arrivals.length > 2 && expandedRoutes[r] ? `<button type="button" class="optin-btn" data-act="rmToggleMore" data-route="${esc(r)}">▾ Show fewer ${esc(r)} buses</button>` : '')}
+        <section class="rm-sec">
+          ${sectionHead(sec)}
+          ${tdBar(sec)}
+          ${bayRow(sec)}
+          <div class="rm-rows">${renderBusRowsHtml(shown, activeBusId)}</div>
+          ${extra > 0 ? `<div class="rm-more-wrap"><button type="button" class="optin-btn" data-act="rmToggleMore" data-route="${esc(r)}">▸ Show ${extra} more ${esc(r)} bus${extra === 1 ? '' : 'es'}</button></div>` : (showAll && sec.arrivals.length > compactList.length ? `<div class="rm-more-wrap"><button type="button" class="optin-btn" data-act="rmToggleMore" data-route="${esc(r)}">▾ Show fewer ${esc(r)} buses</button></div>` : '')}
         </section>
       `;
       }).join('');
     } else {
       bodyHtml = `
-        ${window.MBApp.alertBoxHtml(primary.alert)}
-        <div style="display:flex;flex-direction:column;gap:7px">${renderBusRowsHtml(primary.arrivals, activeBusId)}</div>
-        ${state.routeFilter === 'all' ? `<div class="rm-only-note">Only ${esc(sel.route)} stops here — tap a shared Cyberport, Bel-Air, Tin Wan, or Aberdeen stop on the map to see both routes.</div>` : ''}
+        <section class="rm-sec">
+          ${sectionHead(primary)}
+          ${tdBar(primary)}
+          ${bayRow(primary)}
+          <div class="rm-rows">${renderBusRowsHtml(primary.arrivals, activeBusId)}</div>
+          ${state.routeFilter === 'all' ? `<div class="rm-only-note">Only ${esc(sel.route)} stops here — tap a shared Cyberport, Bel-Air, Tin Wan, or Aberdeen stop on the map to see both routes.</div>` : ''}
+        </section>
       `;
     }
 
     bodyHtml += activeArr ? `
-      <div style="border-top:1px solid var(--border);padding-top:8px">
+      <div class="rm-raw-wrap">
         <button type="button" class="optin-btn" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
         ${state.showRaw ? `
           <div class="raw-drawer">
@@ -482,7 +703,7 @@ window.MBViewRouteMap = (() => {
                     ${companion ? `<span class="route-pill ${companionPillCls}" style="font-size:12px;padding:4px 8px;flex-shrink:0">${esc(companion.route)}</span>` : ''}
                   </span>
                   <div style="min-width:0">
-                    <div class="rm-stop-name" style="font-size:15px">${esc(stopObj.name)}</div>
+                    <h1 class="rm-stop-name" style="font-size:15px;margin:0">${esc(stopObj.name)}</h1>
                     <div class="rm-stop-sub">${destSubHtml} · Tap map stops to switch</div>
                   </div>
                 </div>
@@ -499,7 +720,7 @@ window.MBViewRouteMap = (() => {
                 ${canFlip ? `<button type="button" class="rm-flip-btn" data-act="flipDir" title="Switch between outbound and return directions">⇄ Flip dir</button>` : ''}
               </div>
               <div class="rm-stop-chip" style="margin-top:4px">
-                <div class="rm-stop-name">${esc(stopObj.name)}</div>
+                <h1 class="rm-stop-name">${esc(stopObj.name)}</h1>
                 <span class="rm-route-pills">
                   <span class="route-pill ${pillCls}" style="font-size:13px;padding:4px 9px">${esc(sel.route)}</span>
                   ${companion ? `<span class="route-pill ${companionPillCls}" style="font-size:13px;padding:4px 9px">${esc(companion.route)}</span>` : ''}
@@ -512,11 +733,13 @@ window.MBViewRouteMap = (() => {
         `}
 
         <div class="rm-legend">
-          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#059669"></span>69X Direct</span>
-          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#0284c7"></span>58 Direct</span>
-          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#d97706"></span>Turning around ↺</span>
-          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#ea580c"></span>Bunched / Slow</span>
-          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#6d28d9"></span>Selected Stop</span>
+          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#047857"></span>69X</span>
+          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#0369a1"></span>58</span>
+          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#d97706"></span>Returning</span>
+          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#64748b"></span>Full loop ↻</span>
+          <span class="rm-leg-item"><span class="rm-leg-dot" style="background:#4338ca"></span>At bay?</span>
+          <span class="rm-leg-item"><span class="leg-bar" style="background:#d97706"></span>TD slow</span>
+          <span class="rm-leg-item"><span class="leg-bar" style="background:#dc2626"></span>TD jam</span>
         </div>
       </div>
     `;
@@ -716,28 +939,30 @@ window.MBViewRouteMap = (() => {
       const opp  = dir69 === 'out' ? '69X_2' : '69X_1';
       L.polyline(window.MBData.ROAD_GEOM[opp],  { color: '#d97706', weight: 2.5, dashArray: '6 6', opacity: 0.5 }).addTo(mapInst);
       L.polyline(window.MBData.ROAD_GEOM[prim], { color: '#ffffff', weight: 7.5, opacity: 0.92 }).addTo(mapInst);
-      L.polyline(window.MBData.ROAD_GEOM[prim], { color: '#059669', weight: 4.2, opacity: 0.92 }).addTo(mapInst);
+      L.polyline(window.MBData.ROAD_GEOM[prim], { color: '#047857', weight: 4.2, opacity: 0.92 }).addTo(mapInst);
     }
     if (show58) {
       const prim = dir58 === 'out' ? '58_1' : '58_2';
       const opp  = dir58 === 'out' ? '58_2' : '58_1';
       L.polyline(window.MBData.ROAD_GEOM[opp],  { color: '#d97706', weight: 2.5, dashArray: '6 6', opacity: 0.45 }).addTo(mapInst);
       L.polyline(window.MBData.ROAD_GEOM[prim], { color: '#ffffff', weight: 7.5, opacity: 0.92 }).addTo(mapInst);
-      L.polyline(window.MBData.ROAD_GEOM[prim], { color: '#0284c7', weight: 4.2, opacity: 0.92 }).addTo(mapInst);
+      L.polyline(window.MBData.ROAD_GEOM[prim], { color: '#0369a1', weight: 4.2, opacity: 0.92 }).addTo(mapInst);
     }
 
-    // Slow traffic highlight
+    // Slow/jam road overlays from live TD corridor speeds (crimson jam, amber slow)
     for (const sz of (ds.slowZones || [])) {
+      if (!sz || !sz.coords) continue;
       if ((sz.route === '69X' && show69) || (sz.route === '58' && show58)) {
-        L.polyline(sz.coords, { color: '#f97316', weight: 10, opacity: 0.25 }).addTo(mapInst);
-        L.polyline(sz.coords, { color: '#ea580c', weight: 4.5, dashArray: '5 5', opacity: 0.9 }).addTo(mapInst);
+        const col = sz.level === 'jam' ? '#dc2626' : '#d97706';
+        L.polyline(sz.coords, { color: col, weight: 10, opacity: 0.18 }).addTo(mapInst);
+        L.polyline(sz.coords, { color: col, weight: 4.5, dashArray: '5 5', opacity: 0.92 }).addTo(mapInst);
       }
     }
 
     // Clickable stop pins for active direction of each visible route
     const lanes = [];
-    if (show69) lanes.push({ route: '69X', dir: dir69, key: `69X_${dir69 === 'out' ? '1' : '2'}`, col: '#059669' });
-    if (show58) lanes.push({ route: '58',  dir: dir58, key: `58_${dir58 === 'out' ? '1' : '2'}`,  col: '#0284c7' });
+    if (show69) lanes.push({ route: '69X', dir: dir69, key: `69X_${dir69 === 'out' ? '1' : '2'}`, col: '#047857' });
+    if (show58) lanes.push({ route: '58',  dir: dir58, key: `58_${dir58 === 'out' ? '1' : '2'}`,  col: '#0369a1' });
 
     for (const lane of lanes) {
       const list = window.MBData.STOPS[lane.key];
@@ -769,94 +994,86 @@ window.MBViewRouteMap = (() => {
     });
     L.marker([selStop.lat, selStop.lon], { icon: selIcon, zIndexOffset: 1100, interactive: false }).addTo(mapInst);
 
-    // Live GPS bus markers with clean hierarchy & screen-space collision avoidance!
+    // Live GPS bus markers: serving ETA/loop pins with marker-local SVG leaders, non-serving dots below
     const arrivals = activeStops.flatMap(st => window.MBData.getStopArrivals(ds, st.route, st.dir, st.idx));
     const activeArr = arrivals.find(a => a.bus.id === state.selectedBusId) || arrivals[0] || null;
     const activeBusId = activeArr ? activeArr.bus.id : null;
+    const pinItems = [];
+    const registerPin = (ll, color, cls, bgStyle, label, prio, onClick) => {
+      const idx = pinItems.length;
+      const id = 'pin_' + idx, lid = 'pin_line_' + idx;
+      const marker = L.marker(ll, {
+        icon: L.divIcon({
+          className: '',
+          html: pinHtml(id, lid, color, cls, bgStyle, label),
+          iconSize: [0, 0]
+        }),
+        zIndexOffset: prio
+      }).addTo(mapInst);
+      if (onClick) marker.on('click', onClick);
+      pinItems.push({ id, lid, ll, prio });
+    };
 
     const visBuses = ds.buses.filter(b => state.routeFilter === 'all' || b.route === state.routeFilter);
     const busEntries = visBuses.map(b => {
       const stopForBus = activeStops.find(st => st.route === b.route);
       const ev = stopForBus ? window.MBData.evaluateBusForStop(b, stopForBus.route, stopForBus.dir, stopForBus.idx) : null;
-      return { b, ev, origLL: window.MBData.busLatLon(b), marker: null };
+      return { b, ev, origLL: window.MBData.busLatLon(b) };
     });
-
-    // Render non-serving buses first (compact subtle dots), then serving ETA pills on top
     busEntries.sort((a, b) => (a.ev ? 1 : 0) - (b.ev ? 1 : 0));
 
     for (const entry of busEntries) {
       const { b, ev, origLL } = entry;
-      // Derive turnaround state relative to the active route direction / arrival role!
       const activeDir = b.route === '69X' ? dir69 : dir58;
       const isTurn = ev ? ev.role === 'turnaround' : (b.dir !== activeDir);
-      const bg = (b.bunched || b.slow) ? '#ea580c' : (isTurn ? '#d97706' : (b.route === '69X' ? '#059669' : '#0284c7'));
-      const isSel = b.id === activeBusId;
-
       if (ev) {
-        const etaTxt = ev.etaLabel.replace(' min', 'm');
-        const icon = L.divIcon({
-          className: '',
-          html: `<div class="mb-bus-pin ${isSel ? 'selected' : ''} ${isTurn ? 'turn' : ''}" style="background:${bg}">${esc(b.route)} · ${esc(etaTxt)}</div>`,
-          iconSize: [0, 0]
-        });
-        entry.marker = L.marker(origLL, { icon, zIndexOffset: isSel ? 950 : 750 }).addTo(mapInst);
-        entry.marker.on('click', () => selectBusById(b.id));
-        entry.anchorDot = L.circleMarker(origLL, {
-          radius: 3.5, fillColor: bg, fillOpacity: 1, color: '#ffffff', weight: 1.5, interactive: false
-        });
-        anchorLayers.push(entry.anchorDot);
-        entry.leaderLine = L.polyline([origLL, origLL], { color: bg, weight: 1.5, opacity: 0.72, dashArray: '3 3', interactive: false });
-        anchorLayers.push(entry.leaderLine);
+        const v = busVisual(b.route, ev || b);
+        const lbl = `${b.route} · ${shortEta(ev)}${ev.role === 'loop' ? ' ↻' : ''}`;
+        const prio = ev.role === 'direct' ? 920 : (ev.role === 'turnaround' ? 840 : 780);
+        registerPin(origLL, v.color, v.cls, v.bgStyle, lbl, prio, () => selectBusById(b.id));
       } else {
+        const color = (b.bunched || b.slow) ? '#ea580c' : (isTurn ? '#d97706' : (b.route === '69X' ? '#047857' : '#0369a1'));
         const shortTag = b.route === '69X' ? '69' : '58';
         const icon = L.divIcon({
           className: '',
-          html: `<div class="mb-bus-dot" style="background:${bg}">${esc(shortTag)}</div>`,
+          html: `<div class="mb-bus-dot" style="background:${color}">${esc(shortTag)}</div>`,
           iconSize: [0, 0]
         });
-        entry.marker = L.marker(origLL, { icon, zIndexOffset: 300 }).addTo(mapInst);
-        entry.marker.bindTooltip(`${esc(b.route)} · ${esc(b.where)}`, { direction: 'top', className: 'mb-stop-label', offset: [0, -8] });
+        const mk = L.marker(origLL, { icon, zIndexOffset: 300 }).addTo(mapInst);
+        mk.bindTooltip(`${esc(b.route)} · ${esc(b.where)}`, { direction: 'top', className: 'mb-stop-label', offset: [0, -8] });
       }
     }
 
-    // Shared screen-space collision avoidance (same solver as Google Maps provider)
-    function spreadOverlappingMarkers() {
-      if (!mapInst) return;
-      const selPt = mapInst.latLngToContainerPoint([selStop.lat, selStop.lon]);
-      const serving = busEntries
-        .filter(e => e.ev && e.marker)
-        .map(entry => ({
-          entry,
-          id: entry.b.id,
-          etaMin: entry.ev.sortMin,
-          labelLen: `${entry.b.route} · ${entry.ev.etaLabel.replace(' min', 'm')}`.length,
-          origPt: mapInst.latLngToContainerPoint(entry.origLL)
-        }));
-      const offsets = computeMarkerOffsets(serving, selPt, activeBusId, mobile);
-      serving.forEach((s, i) => {
-        const off = offsets[i];
-        const chosen = L.point(s.origPt.x + off.dx, s.origPt.y + off.dy);
-        const chosenLL = mapInst.containerPointToLatLng(chosen);
-        s.entry.marker.setLatLng(chosenLL);
-        const anchor = s.entry.anchorDot;
-        if (!anchor) return;
-        const displaced = Math.hypot(off.dx, off.dy) > 10;
-        if (displaced && !mapInst.hasLayer(anchor)) anchor.addTo(mapInst);
-        else if (!displaced && mapInst.hasLayer(anchor)) mapInst.removeLayer(anchor);
-        const leader = s.entry.leaderLine;
-        if (leader) {
-          if (displaced) {
-            leader.setLatLngs([s.entry.origLL, chosenLL]);
-            if (!mapInst.hasLayer(leader)) leader.addTo(mapInst);
-          } else if (mapInst.hasLayer(leader)) {
-            mapInst.removeLayer(leader);
-          }
-        }
-      });
+    // Observed Bay Memory pin anchored at the exact terminus lat/lon (dashed indigo)
+    const visibleRoutes = [];
+    if (show69) visibleRoutes.push(['69X', dir69]);
+    if (show58) visibleRoutes.push(['58', dir58]);
+    for (const [route, dir] of visibleRoutes) {
+      const bay = resolveTerminusBay(ds, route, dir);
+      if (bay && bay.validLL) {
+        registerPin([bay.lat, bay.lon], '#4338ca', 'term', '', `${route} · At bay? (${bay.agoMin}m)`, 900);
+      }
     }
 
-    spreadOverlappingMarkers();
-    mapInst.on('zoomend', spreadOverlappingMarkers);
+    const runMapDeclutter = () => {
+      if (!mapInst || mapKind !== 'leaflet') return;
+      const size = mapInst.getSize();
+      const panelEl = document.querySelector('.rm-panel');
+      const panelRight = (!currentMobile && panelEl) ? (panelEl.offsetWidth + 28) : 8;
+      runDeclutter({
+        toPt: (ll) => {
+          const p = mapInst.latLngToContainerPoint(ll);
+          return { x: p.x, y: p.y };
+        },
+        size: { x: size.x, y: size.y },
+        compact: currentMobile,
+        panelRight,
+        homeLL: [selStop.lat, selStop.lon],
+        items: pinItems
+      });
+    };
+    runMapDeclutter();
+    mapInst.on('zoomend moveend', runMapDeclutter);
   }
 
   function toGPath(list) {
@@ -983,31 +1200,33 @@ window.MBViewRouteMap = (() => {
       const opp  = dir69 === 'out' ? '69X_2' : '69X_1';
       addLine(window.MBData.ROAD_GEOM[opp], dashedAmber);
       addLine(window.MBData.ROAD_GEOM[prim], { strokeColor: '#ffffff', strokeOpacity: 0.94, strokeWeight: 8 });
-      addLine(window.MBData.ROAD_GEOM[prim], { strokeColor: '#059669', strokeOpacity: 0.95, strokeWeight: 4.4 });
+      addLine(window.MBData.ROAD_GEOM[prim], { strokeColor: '#047857', strokeOpacity: 0.95, strokeWeight: 4.4 });
     }
     if (show58) {
       const prim = dir58 === 'out' ? '58_1' : '58_2';
       const opp  = dir58 === 'out' ? '58_2' : '58_1';
       addLine(window.MBData.ROAD_GEOM[opp], dashedAmber);
       addLine(window.MBData.ROAD_GEOM[prim], { strokeColor: '#ffffff', strokeOpacity: 0.94, strokeWeight: 8 });
-      addLine(window.MBData.ROAD_GEOM[prim], { strokeColor: '#0284c7', strokeOpacity: 0.95, strokeWeight: 4.4 });
+      addLine(window.MBData.ROAD_GEOM[prim], { strokeColor: '#0369a1', strokeOpacity: 0.95, strokeWeight: 4.4 });
     }
 
-    // Slow traffic highlight overlay
+    // Slow/jam road overlays from live TD corridor speeds (crimson jam, amber slow)
     for (const sz of (ds.slowZones || [])) {
+      if (!sz || !sz.coords) continue;
       if ((sz.route === '69X' && show69) || (sz.route === '58' && show58)) {
-        addLine(sz.coords, { strokeColor: '#f97316', strokeOpacity: 0.25, strokeWeight: 11 });
+        const col = sz.level === 'jam' ? '#dc2626' : '#d97706';
+        addLine(sz.coords, { strokeColor: col, strokeOpacity: 0.18, strokeWeight: 11 });
         addLine(sz.coords, {
-          strokeColor: '#ea580c', strokeOpacity: 0, strokeWeight: 4.5,
-          icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.9, scale: 3 }, offset: '0', repeat: '10px' }]
+          strokeColor: col, strokeOpacity: 0, strokeWeight: 4.5,
+          icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.92, scale: 3 }, offset: '0', repeat: '10px' }]
         });
       }
     }
 
     // Clickable stop markers (circle symbol) for active direction of each visible route
     const lanes = [];
-    if (show69) lanes.push({ route: '69X', dir: dir69, key: `69X_${dir69 === 'out' ? '1' : '2'}`, col: '#059669' });
-    if (show58) lanes.push({ route: '58',  dir: dir58, key: `58_${dir58 === 'out' ? '1' : '2'}`,  col: '#0284c7' });
+    if (show69) lanes.push({ route: '69X', dir: dir69, key: `69X_${dir69 === 'out' ? '1' : '2'}`, col: '#047857' });
+    if (show58) lanes.push({ route: '58',  dir: dir58, key: `58_${dir58 === 'out' ? '1' : '2'}`,  col: '#0369a1' });
 
     for (const lane of lanes) {
       const list = window.MBData.STOPS[lane.key];
@@ -1045,121 +1264,95 @@ window.MBViewRouteMap = (() => {
       html: `<div class="mb-sel-stop"><div class="mb-sel-stop-lbl">★ ${esc(selStop.short)}</div><div class="mb-sel-stop-pin"></div></div>`
     });
 
-    // Live GPS buses: serving ETA pills vs subtle non-serving dots (same CSS classes as Leaflet)
+    // Live GPS buses: serving ETA/loop pins with marker-local SVG leaders, non-serving dots below
     const arrivals = activeStops.flatMap(st => window.MBData.getStopArrivals(ds, st.route, st.dir, st.idx));
     const activeArr = arrivals.find(a => a.bus.id === state.selectedBusId) || arrivals[0] || null;
     const activeBusId = activeArr ? activeArr.bus.id : null;
+    const pinItems = [];
+    const registerPin = (ll, color, cls, bgStyle, label, prio, onClick) => {
+      const idx = pinItems.length;
+      const id = 'pin_' + idx, lid = 'pin_line_' + idx;
+      const ov = createHtmlOverlay(g, mapInst, {
+        latlng: { lat: ll[0], lng: ll[1] },
+        className: 'rm-bus-ov' + (onClick ? '' : ' rm-pin-ov-static'),
+        zIndex: prio,
+        title: label,
+        html: pinHtml(id, lid, color, cls, bgStyle, label),
+        onClick
+      });
+      gmBusOverlays.push(ov);
+      pinItems.push({ id, lid, ll, prio });
+    };
 
     const visBuses = ds.buses.filter(b => state.routeFilter === 'all' || b.route === state.routeFilter);
     const busEntries = visBuses.map(b => {
       const stopForBus = activeStops.find(st => st.route === b.route);
       const ev = stopForBus ? window.MBData.evaluateBusForStop(b, stopForBus.route, stopForBus.dir, stopForBus.idx) : null;
       const rawLL = window.MBData.busLatLon(b);
-      const origLL = Array.isArray(rawLL) ? { lat: rawLL[0], lng: rawLL[1] } : rawLL;
-      return { b, ev, origLL, overlay: null };
+      const llArr = Array.isArray(rawLL) ? [Number(rawLL[0]), Number(rawLL[1])] : [Number(rawLL.lat), Number(rawLL.lng)];
+      return { b, ev, llArr };
     });
     busEntries.sort((a, b) => (a.ev ? 1 : 0) - (b.ev ? 1 : 0));
 
     for (const entry of busEntries) {
-      const { b, ev, origLL } = entry;
+      const { b, ev, llArr } = entry;
       const activeDir = b.route === '69X' ? dir69 : dir58;
       const isTurn = ev ? ev.role === 'turnaround' : (b.dir !== activeDir);
-      const bg = (b.bunched || b.slow) ? '#ea580c' : (isTurn ? '#d97706' : (b.route === '69X' ? '#059669' : '#0284c7'));
-      const isSel = b.id === activeBusId;
-
       if (ev) {
-        const etaTxt = ev.etaLabel.replace(' min', 'm');
-        entry.overlay = createHtmlOverlay(g, mapInst, {
-          latlng: origLL,
-          className: 'rm-bus-ov',
-          zIndex: isSel ? 950 : 750,
-          title: `${b.route} · ${b.where}`,
-          html: `<div class="mb-bus-pin ${isSel ? 'selected' : ''} ${isTurn ? 'turn' : ''}" style="background:${bg}">${esc(b.route)} · ${esc(etaTxt)}</div>`,
-          onClick: () => selectBusById(b.id)
-        });
-        entry.anchorDot = new g.Marker({
-          map: null,
-          position: origLL,
-          icon: {
-            path: g.SymbolPath.CIRCLE,
-            scale: 3.5,
-            fillColor: bg, fillOpacity: 1,
-            strokeColor: '#ffffff', strokeWeight: 1.5
-          },
-          clickable: false,
-          zIndex: 700
-        });
-        gmMarkers.push(entry.anchorDot);
-        entry.leaderLine = new g.Polyline({
-          map: null,
-          path: [origLL, origLL],
-          strokeColor: bg,
-          strokeOpacity: 0.72,
-          strokeWeight: 1.5,
-          clickable: false,
-          zIndex: 680
-        });
-        gmPolylines.push(entry.leaderLine);
+        const v = busVisual(b.route, ev || b);
+        const lbl = `${b.route} · ${shortEta(ev)}${ev.role === 'loop' ? ' ↻' : ''}`;
+        const prio = ev.role === 'direct' ? 920 : (ev.role === 'turnaround' ? 840 : 780);
+        registerPin(llArr, v.color, v.cls, v.bgStyle, lbl, prio, () => selectBusById(b.id));
       } else {
+        const color = (b.bunched || b.slow) ? '#ea580c' : (isTurn ? '#d97706' : (b.route === '69X' ? '#047857' : '#0369a1'));
         const shortTag = b.route === '69X' ? '69' : '58';
-        entry.overlay = createHtmlOverlay(g, mapInst, {
-          latlng: origLL,
+        const ov = createHtmlOverlay(g, mapInst, {
+          latlng: { lat: llArr[0], lng: llArr[1] },
           className: 'rm-bus-ov',
           zIndex: 300,
           title: `${b.route} · ${b.where}`,
-          html: `<div class="mb-bus-dot" style="background:${bg}">${esc(shortTag)}</div>`
+          html: `<div class="mb-bus-dot" style="background:${color}">${esc(shortTag)}</div>`
         });
+        gmBusOverlays.push(ov);
       }
-      if (entry.overlay) gmBusOverlays.push(entry.overlay);
     }
 
-    // Shared screen-space collision avoidance (same solver as Leaflet provider)
-    function spreadGoogleOverlays() {
+    // Observed Bay Memory pin anchored at the exact terminus lat/lon (dashed indigo)
+    const visibleRoutes = [];
+    if (show69) visibleRoutes.push(['69X', dir69]);
+    if (show58) visibleRoutes.push(['58', dir58]);
+    for (const [route, dir] of visibleRoutes) {
+      const bay = resolveTerminusBay(ds, route, dir);
+      if (bay && bay.validLL) {
+        registerPin([bay.lat, bay.lon], '#4338ca', 'term', '', `${route} · At bay? (${bay.agoMin}m)`, 900);
+      }
+    }
+
+    const runGoogleDeclutter = () => {
       if (!mapInst || mapKind !== 'google' || !gmProjectionOverlay) return;
       const proj = gmProjectionOverlay.getProjection();
       if (!proj) return;
-      const selPt = proj.fromLatLngToContainerPixel(selLL);
-      if (!selPt) return;
-      const serving = busEntries
-        .filter(e => e.ev && e.overlay)
-        .map(entry => {
-          const origPt = proj.fromLatLngToContainerPixel(entry.origLL);
-          if (!origPt) return null;
-          return {
-            entry,
-            id: entry.b.id,
-            etaMin: entry.ev.sortMin,
-            labelLen: `${entry.b.route} · ${entry.ev.etaLabel.replace(' min', 'm')}`.length,
-            origPt
-          };
-        })
-        .filter(Boolean);
-      const offsets = computeMarkerOffsets(serving, selPt, activeBusId, mobile);
-      serving.forEach((s, i) => {
-        const off = offsets[i];
-        s.entry.overlay.setOffset(off.dx, off.dy);
-        const displaced = Math.hypot(off.dx, off.dy) > 10;
-        if (s.entry.anchorDot) {
-          s.entry.anchorDot.setMap(displaced ? mapInst : null);
-        }
-        const leader = s.entry.leaderLine;
-        if (leader) {
-          const chosenLL = displaced ? proj.fromContainerPixelToLatLng(new g.Point(s.origPt.x + off.dx, s.origPt.y + off.dy)) : null;
-          if (displaced && chosenLL) {
-            leader.setPath([s.entry.origLL, chosenLL]);
-            leader.setMap(mapInst);
-          } else {
-            leader.setMap(null);
-          }
-        }
+      const div = mapInst.getDiv();
+      const panelEl = document.querySelector('.rm-panel');
+      const panelRight = (!currentMobile && panelEl) ? (panelEl.offsetWidth + 28) : 8;
+      runDeclutter({
+        toPt: (ll) => {
+          const p = proj.fromLatLngToContainerPixel({ lat: ll[0], lng: ll[1] });
+          return p ? { x: p.x, y: p.y } : null;
+        },
+        size: { x: div.clientWidth || 0, y: div.clientHeight || 0 },
+        compact: currentMobile,
+        panelRight,
+        homeLL: [selStop.lat, selStop.lon],
+        items: pinItems
       });
-    }
+    };
 
-    gmListeners.push(g.event.addListener(mapInst, 'idle', spreadGoogleOverlays));
+    gmListeners.push(g.event.addListener(mapInst, 'idle', runGoogleDeclutter));
     g.event.trigger(mapInst, 'idle');
     setTimeout(() => {
       if (seq !== mountSeq) return;
-      if (mapKind === 'google' && mapInst) spreadGoogleOverlays();
+      if (mapKind === 'google' && mapInst) runGoogleDeclutter();
     }, 60);
   }
 
