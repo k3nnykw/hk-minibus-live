@@ -1017,7 +1017,7 @@ window.MBViewRouteMap = (() => {
     const visBuses = ds.buses.filter(b => state.routeFilter === 'all' || b.route === state.routeFilter);
     const busEntries = visBuses.map(b => {
       const stopForBus = activeStops.find(st => st.route === b.route);
-      const ev = stopForBus ? window.MBData.evaluateBusForStop(b, stopForBus.route, stopForBus.dir, stopForBus.idx) : null;
+      const ev = stopForBus ? window.MBData.evaluateBusForStop(b, stopForBus.route, stopForBus.dir, stopForBus.idx, ds.tdTraffic) : null;
       return { b, ev, origLL: window.MBData.busLatLon(b) };
     });
     busEntries.sort((a, b) => (a.ev ? 1 : 0) - (b.ev ? 1 : 0));
@@ -1287,7 +1287,7 @@ window.MBViewRouteMap = (() => {
     const visBuses = ds.buses.filter(b => state.routeFilter === 'all' || b.route === state.routeFilter);
     const busEntries = visBuses.map(b => {
       const stopForBus = activeStops.find(st => st.route === b.route);
-      const ev = stopForBus ? window.MBData.evaluateBusForStop(b, stopForBus.route, stopForBus.dir, stopForBus.idx) : null;
+      const ev = stopForBus ? window.MBData.evaluateBusForStop(b, stopForBus.route, stopForBus.dir, stopForBus.idx, ds.tdTraffic) : null;
       const rawLL = window.MBData.busLatLon(b);
       const llArr = Array.isArray(rawLL) ? [Number(rawLL[0]), Number(rawLL[1])] : [Number(rawLL.lat), Number(rawLL.lng)];
       return { b, ev, llArr };
