@@ -84,13 +84,6 @@ window.MBData = (() => {
     { route: '58',  dir: 'in',  rseq: 2, rid: '2002580', count: 11 }
   ];
 
-  // Home stops whose timetable "Scheduled" rows must be hidden and disclosed
-  function isHomeStop(route, rseq, sseq) {
-    return (route === '69X' && rseq === 1 && sseq === 4) ||
-           (route === '58'  && rseq === 1 && sseq === 5) ||
-           (route === '58'  && rseq === 2 && sseq === 8);
-  }
-
   // Precompute monotonic nearest ROAD_GEOM vertex index for each stop
   const STOP_GEOM_IDX = {};
   Object.keys(STOPS).forEach(key => {
@@ -210,8 +203,6 @@ window.MBData = (() => {
     const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
     const list = Array.isArray(results) ? results : [];
     const byLane = {};
-    let ignoredScheduledHome = 0;
-    const homeTimetableClaim = {};
 
     for (const item of list) {
       if (!item) continue;
@@ -228,19 +219,7 @@ window.MBData = (() => {
         if (!e) continue;
         if (e.diff == null || e.diff === '') continue;
         // Strict timetable-ghost filter: ANY remarks field means NOT a live GPS bus
-        if (e.remarks_en || e.remarks_tc || e.remarks_sc) {
-          if (isHomeStop(route, rseq, sseq)) {
-            ignoredScheduledHome++;
-            const d = Number(e.diff);
-            if (homeTimetableClaim[key] == null && Number.isFinite(d)) {
-              homeTimetableClaim[key] = d;
-            }
-            if (rseq === 1 && homeTimetableClaim[route] == null && Number.isFinite(d)) {
-              homeTimetableClaim[route] = d;
-            }
-          }
-          continue;
-        }
+        if (e.remarks_en || e.remarks_tc || e.remarks_sc) continue;
         const diff = Number(e.diff);
         if (!Number.isFinite(diff) || diff < -1) continue;
         const parsed = e.timestamp ? Date.parse(e.timestamp) : NaN;
@@ -465,8 +444,6 @@ window.MBData = (() => {
       polledMs: nowMs,
       polledAt: `${isLive ? 'Live' : 'Snapshot'} · ${hktHHMM(nowMs)} HKT`,
       isLive,
-      ignoredScheduledHome,
-      homeTimetableClaim,
       slowZones,
       buses,
       trafficSummary: opts.trafficInfo !== undefined ? opts.trafficInfo : (opts.trafficSummary !== undefined ? opts.trafficSummary : null)
@@ -649,27 +626,12 @@ window.MBData = (() => {
     const bunchedCount = arr.filter(x => x.bunched).length;
     const key = laneKey(route, dir);
     const stopList = STOPS[key] || [];
-    const stopObj = stopList[clamp(Number(stopIdx) || 0, 0, Math.max(0, stopList.length - 1))] || {};
-    const isHome = !!stopObj.home ||
-      (route === '69X' && dir === 'out' && Number(stopIdx) === 3) ||
-      (route === '58' && dir === 'out' && Number(stopIdx) === 4);
     const termName = stopList.length ? stopList[0].short : '';
     const routeZones = (Array.isArray(ds.slowZones) ? ds.slowZones : [])
       .filter(z => z && z.route === route && z.dir === dir);
     const zonePlace = routeZones.length && routeZones[0].place ? routeZones[0].place : '';
 
     if (direct.length === 0) {
-      const claim = isHome && ds.homeTimetableClaim
-        ? (ds.homeTimetableClaim[key] ?? (dir === 'out' ? ds.homeTimetableClaim[route] : null))
-        : null;
-      if (claim != null && turn.length > 0) {
-        return {
-          kind: 'warn',
-          title: `Timetable claims ${claim} min — no GPS bus near ${termName} yet`,
-          body: `We hid the unverified ${claim} min schedule guess. The next confirmed returning bus estimates ${turn[0].etaLabel} after turning around (unless an idle bus is already parked at ${termName}).`,
-          shortBody: `Next confirmed returning bus estimates ${turn[0].etaLabel} after turning around.`
-        };
-      }
       if (turn.length > 0) {
         return {
           kind: 'warn',
@@ -799,8 +761,6 @@ window.MBData = (() => {
       polledMs: ms,
       polledAt: 'Demo fixture · 18:25 HKT',
       isLive: true,
-      ignoredScheduledHome: 6,
-      homeTimetableClaim: { '69X': 9, '58': 6 },
       slowZones: [{
         route: '58', dir: 'in', segStart: 8, segEnd: 9, place: 'Tin Wan',
         label: 'Slow traffic near Tin Wan (~2 min extra)',

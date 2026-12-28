@@ -13,13 +13,6 @@ window.MBViewMyCondensed = (() => {
     return match ? `${prefix} · ${match[1]} HKT` : prefix;
   }
 
-  function hiddenGuessesText(count) {
-    const n = Number(count) || 0;
-    if (n <= 0) return 'Real GPS buses only';
-    if (n === 1) return 'Real GPS buses only (1 unverified timetable guess hidden)';
-    return `Real GPS buses only (${n} unverified timetable guesses hidden)`;
-  }
-
   function chipLabel(n) {
     if (n.stalled) return n.role === 'direct' ? 'Stuck' : 'Stuck turnaround';
     if (n.bunched) return 'Bunched';
@@ -93,14 +86,15 @@ window.MBViewMyCondensed = (() => {
   function render(state) {
     const ds = state.dataset;
     if (!ds) return '';
-    const isStale = !!(state.stale || ds.isStale);
+    const isDemo = !!state.isDemo || /^demo\b/i.test(ds.polledAt || '');
+    const isStale = !isDemo && !!(state.stale || ds.isStale);
 
     return `
       <div class="mc-wrap">
         <div class="mc-container">
           <div class="mc-header">
             <h1 class="mc-title">${STOP_NAME} · Quick Check</h1>
-            <span class="mc-time ${isStale ? 'stale' : ''}">${esc(formatTimePill(ds, state.isDemo, isStale))}</span>
+            <span class="mc-time ${isStale ? 'stale' : ''}">${esc(formatTimePill(ds, isDemo, isStale))}</span>
           </div>
 
           ${isStale ? `
@@ -114,7 +108,7 @@ window.MBViewMyCondensed = (() => {
           ${renderCard(ds, state, { route: '69X', stopIdx: 3, dest: 'Causeway Bay' })}
 
           <div class="mc-footnote">
-            <span>${hiddenGuessesText(ds.ignoredScheduledHome)}</span>
+            <span>Real GPS buses only</span>
             <span class="mc-foot-sep">&nbsp;·&nbsp;</span>
             <button type="button" class="optin-btn mc-raw-toggle" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
           </div>

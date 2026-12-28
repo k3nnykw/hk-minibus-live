@@ -59,8 +59,23 @@ test('Pure-GPS inference strictly discards Scheduled / 未開出 / 未开出 tim
   ];
   const ds = MB.parseSweepResults(results, { nowMs: Date.parse(nowIso) });
   assert.equal(ds.buses.length, 0, 'Zero scheduled rows may appear as real GPS buses');
-  assert.equal(ds.ignoredScheduledHome, 3, 'All 3 scheduled rows at home stop must be counted as hidden');
-  assert.equal(ds.homeTimetableClaim['69X'], 9, 'First scheduled claim should be recorded for warning banner');
+  assert.equal('ignoredScheduledHome' in ds, false, 'No timetable-guess counters should be emitted');
+  assert.equal('homeTimetableClaim' in ds, false, 'No timetable-guess claims should be emitted');
+
+  const mixed = MB.parseSweepResults([
+    {
+      route: '58', dir: 'out', rseq: 1, sseq: 5,
+      etas: [
+        { diff: 4, timestamp: '2026-12-27T18:29:00+08:00', remarks_en: null, remarks_tc: null, remarks_sc: null },
+        { diff: 9, timestamp: '2026-12-27T18:34:00+08:00', remarks_en: 'Scheduled', remarks_tc: '未開出', remarks_sc: '未开出' },
+        { diff: 16, timestamp: '2026-12-27T18:41:00+08:00', remarks_en: null, remarks_tc: '未開出', remarks_sc: null }
+      ]
+    }
+  ], { nowMs: Date.parse(nowIso) });
+  assert.equal(mixed.buses.length, 1, 'Mixed payload must keep ONLY the real GPS bus');
+  assert.equal(mixed.buses[0].route, '58');
+  assert.equal(mixed.buses[0].dir, 'out');
+  assert.equal(mixed.buses[0].firstDiff, 4);
 });
 
 test('Pure-GPS inference detects real GPS buses, rush-hour bunching (<=90s), and segment slowdowns', () => {
@@ -125,8 +140,8 @@ test('busLatLon projects accurately between consecutive stops along ROAD_GEOM', 
 test('getRouteAlert returns concise shortBody and never leaks stale Tin Wan text when no slow zone exists', () => {
   const MB = loadDataModule();
   const ds = {
-    polledAt: 'Live · 19:00 HKT', isLive: true, ignoredScheduledHome: 2,
-    slowZones: [], homeTimetableClaim: { '69X': 10 },
+    polledAt: 'Live · 19:00 HKT', isLive: true,
+    slowZones: [],
     buses: [
       { id: '69X-in-1', route: '69X', dir: 'in', pos: 2.5, bunched: false, slow: false, where: 'Near Aberdeen', raw: '' }
     ]
@@ -569,19 +584,23 @@ test('findCompanionStop links shared 69X/58 corridor stops and returns null off-
   assert.equal(MB.findCompanionStop('58', 'out', 12), null);
 });
 
-test('Route 58 inbound home stop does not inherit outbound homeTimetableClaim', () => {
+test('Turnaround-only alert uses pure-GPS copy on both outbound and inbound stops even with legacy homeTimetableClaim', () => {
   const MB = loadDataModule();
   const ds = {
     polledAt: 'Live · 19:00 HKT', isLive: true, ignoredScheduledHome: 1, slowZones: [],
-    homeTimetableClaim: { '58': 6, '58_1': 6 },
+    homeTimetableClaim: { '58': 6, '58_1': 6, '58_2': 6 },
     buses: [
       { id: '58-out-1', route: '58', dir: 'out', pos: 8, bunched: false, slow: false, stalled: false, where: '', raw: '' },
       { id: '58-in-1', route: '58', dir: 'in', pos: 8, bunched: false, slow: false, stalled: false, where: '', raw: '' }
     ]
   };
-  const inbound = MB.getRouteAlert(ds, '58', 'in', 7);
-  assert.equal(inbound.kind, 'warn');
-  assert.ok(!/Timetable claims/i.test(inbound.title), 'Inbound 58_2 must not leak outbound 58_1 timetable claim');
-  const outbound = MB.getRouteAlert(ds, '58', 'out', 4);
-  assert.match(outbound.title, /Timetable claims 6 min/i, 'Outbound 58 fallback claim must keep working');
+  for (const [label, dir, idx] of [['inbound', 'in', 7], ['outbound', 'out', 4]]) {
+    const alert = MB.getRouteAlert(ds, '58', dir, idx);
+    assert.equal(alert.kind, 'warn');
+    assert.equal(alert.title, 'No bus on this side yet — next bus is still turning around', `${label} title must use pure-GPS turnaround copy`);
+    assert.match(alert.body, /^Next confirmed GPS bus is heading back to .+ first \(.+ estimated\)\.$/, `${label} body must use pure-GPS turnaround copy`);
+    assert.match(alert.shortBody, /^Next confirmed returning bus estimates .+ after turning around\.$/, `${label} shortBody must use pure-GPS turnaround copy`);
+    const allText = `${alert.title} ${alert.body} ${alert.shortBody}`;
+    assert.ok(!/timetable\s+claims|schedule\s+guess|timetable\s+guess/i.test(allText), `${label} alert must not mention timetable claims or schedule guesses`);
+  }
 });
