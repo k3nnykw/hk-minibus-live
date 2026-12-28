@@ -31,10 +31,6 @@ window.MBViewMyCondensed = (() => {
   }
 
   function tdCorridorFor(ds, route) {
-    if (window.MBData && typeof window.MBData.getTdCorridor === 'function') {
-      const c = window.MBData.getTdCorridor(ds, route);
-      if (c && c.text) return c;
-    }
     const td = ds && ds.tdTraffic;
     const c = td && td.routeCorridors && td.routeCorridors[route];
     return c && c.text ? c : null;

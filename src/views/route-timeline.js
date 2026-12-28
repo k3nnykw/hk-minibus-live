@@ -88,13 +88,13 @@ window.MBViewRouteTimeline = (() => {
     return list.filter(z => z && z.route && z.dir && Number.isFinite(Number(z.segStart)) && Number.isFinite(Number(z.segEnd)));
   }
 
-  // Build one bus's timeline item (role + ETA to boarding stop) with pure-GPS fallback
+  // Build one bus's timeline item (role + ETA to boarding stop, or terminus est. for non-serving routes)
   function buildLaneItem(bus, route, boardingStop, ds, arrMap) {
     const arr = arrMap.get(bus.id);
     if (arr) {
       const role = arr.role || (bus.dir === 'out' ? 'direct' : 'turnaround');
       return {
-        bus, role,
+        bus, role, nonServing: false,
         etaLabel: arr.etaLabel || '—',
         shortEta: shortEta(arr.etaLabel),
         delayLevel: arr.delayLevel || null,
@@ -106,39 +106,11 @@ window.MBViewRouteTimeline = (() => {
     const stops = window.MBData.STOPS[key] || [];
     const n = stops.length;
     const pos = clamp(Number(bus.pos) || 0, 0, Math.max(0, n - 1));
-    let role, etaLabel;
-    if (!boardingStop || boardingStop.route !== route) {
-      role = bus.dir === 'out' ? 'direct' : 'turnaround';
-      const m = Math.max(1, Math.round(segDrive(key, Math.floor(pos), n - 1)));
-      etaLabel = role === 'direct' ? `${m} min` : `~${m + 2}–${m + 6} min`;
-    } else {
-      const targetKey = laneKey(route, boardingStop.dir);
-      if (bus.dir !== boardingStop.dir) {
-        role = 'turnaround';
-        const toTerm = segDrive(key, Math.floor(pos), n - 1);
-        const fromTerm = segDrive(targetKey, 0, boardingStop.idx);
-        const lo = Math.max(2, Math.round(toTerm + 1 + fromTerm));
-        const hi = Math.max(lo + 2, Math.round(toTerm + 4 + fromTerm));
-        etaLabel = `~${lo}–${hi} min`;
-      } else if (bus.pos > boardingStop.idx) {
-        role = 'loop';
-        const oppDir = boardingStop.dir === 'out' ? 'in' : 'out';
-        const oppKey = laneKey(route, oppDir);
-        const oppStops = window.MBData.STOPS[oppKey] || [];
-        const remOut = segDrive(key, Math.floor(pos), n - 1);
-        const fullOpp = segDrive(oppKey, 0, oppStops.length - 1);
-        const toStop = segDrive(targetKey, 0, boardingStop.idx);
-        const lo = Math.max(4, Math.round(remOut + 2 + fullOpp + toStop));
-        const hi = Math.max(lo + 4, Math.round(remOut + 5 + fullOpp + toStop + 2));
-        etaLabel = `~${lo}–${hi} min`;
-      } else {
-        role = 'direct';
-        const m = Math.max(0, Math.round(segDrive(key, Math.floor(pos), boardingStop.idx)));
-        etaLabel = m <= 0 ? 'Arriving' : `${m} min`;
-      }
-    }
+    const role = bus.dir === 'out' ? 'direct' : 'turnaround';
+    const m = Math.max(1, Math.round(segDrive(key, Math.floor(pos), n - 1)));
+    const etaLabel = role === 'direct' ? `${m} min` : `~${m + 2}–${m + 6} min`;
     return {
-      bus, role, etaLabel, shortEta: shortEta(etaLabel),
+      bus, role, nonServing: true, etaLabel, shortEta: shortEta(etaLabel),
       delayLevel: null, delayTag: null, where: bus.where || ''
     };
   }
@@ -381,7 +353,9 @@ window.MBViewRouteTimeline = (() => {
       </div>`;
   }
 
-  function roleCopy(role) {
+  function roleCopy(item) {
+    if (item && item.nonServing) return 'Does not serve selected stop · est. to terminus';
+    const role = item && item.role;
     if (role === 'direct') return 'On your side of the road';
     if (role === 'loop') return 'Full loop ↻';
     return 'Returning to turn around first';
@@ -413,18 +387,21 @@ window.MBViewRouteTimeline = (() => {
     const boarding69 = activeStops.find(s => s.route === '69X') || null;
     const canFlip = !!(window.MBApp && typeof window.MBApp.canFlipDirection === 'function' && window.MBApp.canFlipDirection(sel));
 
+    const show69 = state.routeFilter === 'all' || state.routeFilter === '69X';
+    const show58 = state.routeFilter === 'all' || state.routeFilter === '58';
+    const singleCol = isMobile || state.routeFilter !== 'all';
+
     const cards = {
       '69X': buildCardData(ds, '69X', boarding69),
       '58': buildCardData(ds, '58', boarding58)
     };
-    const allItems = [...cards['69X'].items, ...cards['58'].items];
+    const allItems = [
+      ...(show69 ? cards['69X'].items : []),
+      ...(show58 ? cards['58'].items : [])
+    ];
     const wantedId = state.selectedBusId || state.expandedBusId || null;
     const selectedItem = allItems.find(it => it.bus.id === wantedId) || allItems[0] || null;
     const activeBusId = selectedItem ? selectedItem.bus.id : null;
-
-    const show69 = state.routeFilter === 'all' || state.routeFilter === '69X';
-    const show58 = state.routeFilter === 'all' || state.routeFilter === '58';
-    const singleCol = isMobile || state.routeFilter !== 'all';
 
     const summaryRouteText = companionSection
       ? `${esc(sel.route)} → ${esc(destName)} · ${esc(companion.route)} → ${esc(companionDestName)}`
@@ -493,7 +470,7 @@ window.MBViewRouteTimeline = (() => {
                     <strong class="rt-detail-eta">${esc(selectedItem.etaLabel)}</strong>
                     <span class="rt-detail-where">${esc(selectedItem.where)}</span>
                   </div>
-                  <div class="rt-detail-sub">${esc(roleCopy(selectedItem.role))}${selectedItem.delayTag ? ` · ${esc(selectedItem.delayTag)}` : ''}</div>
+                  <div class="rt-detail-sub">${esc(roleCopy(selectedItem))}${selectedItem.delayTag ? ` · ${esc(selectedItem.delayTag)}` : ''}</div>
                 </div>
                 <button type="button" class="optin-btn" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
               </div>

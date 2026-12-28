@@ -53,15 +53,8 @@ window.MBViewMyExpanded = (() => {
   }
 
   function tdCorridorFor(dataset, route) {
-    if (window.MBData && typeof window.MBData.getTdCorridor === 'function') {
-      try {
-        const direct = window.MBData.getTdCorridor(dataset, route, 'out');
-        if (direct && direct.text) return direct;
-      } catch (_) { /* fall through */ }
-    }
     const corridors = dataset && dataset.tdTraffic && dataset.tdTraffic.routeCorridors;
-    if (corridors && corridors[route] && corridors[route].text) return corridors[route];
-    return null;
+    return (corridors && corridors[route] && corridors[route].text) ? corridors[route] : null;
   }
 
   function statusTextFor(alert, counts) {
@@ -210,7 +203,7 @@ window.MBViewMyExpanded = (() => {
         ${bay ? `
           <div class="me-term-row">
             <div>
-              <div class="me-term-title">At ${esc(bay.place.replace(/\s+Terminus$/i, ''))}? · Arrived ~${bay.agoMin}m ago</div>
+              <div class="me-term-title">At ${esc(bay.placeShort)}? · Arrived ~${bay.agoMin}m ago</div>
               <div class="me-term-sub">Watched a live GPS bus enter the terminus ${bay.agoMin} min ago — clears on departure</div>
             </div>
             <span class="me-term-pill">Observed</span>

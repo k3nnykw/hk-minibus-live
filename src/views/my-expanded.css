@@ -188,16 +188,16 @@
   align-items: center;
   gap: 8px;
 }
-.td-speed {
+.me-sheet .td-speed {
   font-size: 11.5px;
   color: #5b6b80;
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.td-speed.ok   { color: #047857; }
-.td-speed.warn { color: #92400e; font-weight: 700; }
-.td-speed.jam  { color: #b91c1c; font-weight: 700; }
+.me-sheet .td-speed.ok   { color: #047857; }
+.me-sheet .td-speed.warn { color: #92400e; font-weight: 700; }
+.me-sheet .td-speed.jam  { color: #b91c1c; font-weight: 700; }
 
 /* Observed Bay Memory strip */
 .me-term-row {
@@ -563,7 +563,7 @@
     grid-column: 1 / -1;
     justify-content: flex-start;
   }
-  .sheet-callout { padding: 10px 15px; }
+  .me-sheet .sheet-callout { padding: 10px 15px; }
   .me-term-row { padding: 11px 15px 11px 13px; }
   .me-subhead { padding: 9px 15px 6px; }
   .me-detail-top .optin-btn {

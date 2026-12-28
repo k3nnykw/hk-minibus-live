@@ -828,7 +828,10 @@ window.MBViewRouteMap = (() => {
           btn.classList.toggle('active', googleLive);
         }
         const status = wrap.querySelector('.rm-pop-status');
-        if (status) status.textContent = `Active: Google Maps + Live Traffic (${on ? 'On' : 'Off'})`;
+        if (status) {
+          const keySource = getCustomGmapsKey() ? 'custom key' : 'built-in key';
+          status.textContent = `Active: Google Maps + Live Traffic (${on ? 'On' : 'Off'}) · ${keySource}`;
+        }
       }
     });
 
