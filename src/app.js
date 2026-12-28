@@ -15,6 +15,8 @@ window.MBApp = (() => {
   const STORE_VIEW = 'mb_view';
   const STORE_GMAPS_KEY = 'mb_gmaps_key';
   const STORE_MAP_PROVIDER = 'mb_map_provider';
+  const STORE_TERMINUS = 'mb_terminus_memory';
+  const TERMINUS_TTL_MS = 12 * 60 * 1000;
   // Public browser Maps JS key restricted to https://k3nnykw.github.io/hk-minibus-live/*
   // (Maps JavaScript API only, daily quota capped within the 10k/mo free tier).
   const PUBLIC_GMAPS_KEY = 'AIzaSyCqS-80KxG5uUrGQsWRboDQhaUuY7-wO24';
@@ -29,6 +31,26 @@ window.MBApp = (() => {
       if (val == null) window.localStorage.removeItem(key);
       else window.localStorage.setItem(key, val);
     } catch (_) { /* storage unavailable / private mode */ }
+  }
+  function loadTerminusMemory(nowMs) {
+    const raw = safeGet(STORE_TERMINUS);
+    if (!raw) return {};
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch (_) { return {}; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const out = {};
+    for (const key of Object.keys(parsed)) {
+      const entry = parsed[key];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const arrived = Number(entry.arrivedMs);
+      if (!Number.isFinite(arrived) || now - arrived > TERMINUS_TTL_MS || arrived > now + 60000) continue;
+      out[key] = entry;
+    }
+    return out;
+  }
+  function saveTerminusMemory(mem) {
+    safeSet(STORE_TERMINUS, JSON.stringify(mem || {}));
   }
   function esc(s) {
     return String(s == null ? '' : s)
@@ -146,6 +168,51 @@ window.MBApp = (() => {
     return `<span class="conf-badge ${c}"><span class="bars ${c}"><i></i><i></i><i></i></span>${esc(label || '')}</span>`;
   }
 
+  function etaTone(item) {
+    if (item && item.delayLevel === 'jam') return 'jam';
+    return (item && item.conf) || 'low';
+  }
+
+  function sigHtml(item, asPill) {
+    if (!item || item.conf === 'loop') return '';
+    if (item.conf === 'term') {
+      return asPill ? '<span class="sig-pill term">Observed</span>' : '<span class="sig term">Observed</span>';
+    }
+    const c = (item.conf === 'high' || item.conf === 'med' || item.conf === 'low') ? item.conf : 'low';
+    const core = `<span class="sig ${c}"><span class="sig-bars"><i></i><i></i><i></i></span>${esc(item.confLabel || '')}</span>`;
+    const sig = asPill ? `<span class="sig-pill ${c}">${core}</span>` : core;
+    const delay = item.delayTag
+      ? `<span class="delay-tag ${item.delayLevel === 'jam' ? 'jam' : 'warn'}">${esc(item.delayTag)}</span>`
+      : '';
+    return `<span class="sig-group">${sig}${delay}</span>`;
+  }
+
+  function busVisual(route, b) {
+    const isDirect = !!b && b.role === 'direct';
+    const routeColor = route === '69X' ? '#047857' : '#0369a1';
+    let cls;
+    let dotColor;
+    if (b && b.delayLevel === 'jam') {
+      cls = 'jam';
+      dotColor = '#dc2626';
+    } else if (isDirect) {
+      cls = b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct';
+      dotColor = routeColor;
+    } else if (b && b.role === 'turnaround') {
+      cls = 'turn';
+      dotColor = '#d97706';
+    } else {
+      cls = 'loop';
+      dotColor = '#64748b';
+    }
+    return {
+      cls,
+      dotColor,
+      color: dotColor,
+      bgStyle: cls.startsWith('direct') ? 'style="background:' + routeColor + '"' : ''
+    };
+  }
+
   function alertBoxHtml(alert) {
     if (!alert) return '';
     const cls = alert.kind === 'warn' ? 'warn' : 'ok';
@@ -191,6 +258,8 @@ window.MBApp = (() => {
   if (state.routeFilter !== 'all' && state.selectedStop.route !== state.routeFilter) {
     state.selectedStop = defaultStopForRoute(state.routeFilter);
   }
+  let terminusMemory = loadTerminusMemory(Date.now());
+  let lastLiveDataset = null;
 
   // ── Uncaught error capture for automated verification ──
   const mbErrors = [];
@@ -426,8 +495,26 @@ window.MBApp = (() => {
 
   function updateStale() {
     const ds = state.dataset;
-    const stale = !state.isDemo && !!(ds && Number.isFinite(ds.polledMs) && (Date.now() - ds.polledMs) >= STALE_MS);
-    const changed = stale !== state.stale;
+    const now = Date.now();
+    const stale = !state.isDemo && !!(ds && Number.isFinite(ds.polledMs) && (now - ds.polledMs) >= STALE_MS);
+    let memChanged = false;
+    if (!state.isDemo && ds && ds.terminusMemory && typeof ds.terminusMemory === 'object') {
+      const pruned = {};
+      for (const k of Object.keys(ds.terminusMemory)) {
+        const e = ds.terminusMemory[k];
+        if (e && Number.isFinite(Number(e.arrivedMs)) && (now - Number(e.arrivedMs)) <= TERMINUS_TTL_MS && Number(e.arrivedMs) <= now + 60000) {
+          pruned[k] = e;
+        } else {
+          memChanged = true;
+        }
+      }
+      if (memChanged) {
+        terminusMemory = pruned;
+        ds.terminusMemory = pruned;
+        saveTerminusMemory(pruned);
+      }
+    }
+    const changed = stale !== state.stale || memChanged;
     state.stale = stale;
     if (ds) ds.isStale = stale;
     const root = document.documentElement;
@@ -524,6 +611,12 @@ window.MBApp = (() => {
     state.error = null;
     state.errorDetail = '';
     state.dataset = ds;
+    if (window.MBData && typeof window.MBData.updateTerminusMemory === 'function') {
+      terminusMemory = window.MBData.updateTerminusMemory(terminusMemory, lastLiveDataset, ds, ds.polledMs);
+      saveTerminusMemory(terminusMemory);
+      ds.terminusMemory = terminusMemory;
+      lastLiveDataset = ds;
+    }
     if (Number.isFinite(ds.polledMs)) {
       pollHistory.push(ds);
       pollHistory = pollHistory.filter(s => s && Number.isFinite(s.polledMs) && (ds.polledMs - s.polledMs) <= 180000);
@@ -680,7 +773,7 @@ window.MBApp = (() => {
   return {
     state, init, render, setState, setView,
     normalizeStop, syncSelection, canFlipDirection,
-    confBadgeHtml, alertBoxHtml,
+    confBadgeHtml, alertBoxHtml, etaTone, sigHtml, busVisual,
     getGoogleMapsKey, getCustomGoogleMapsKey, setGoogleMapsKey, getMapProvider, setMapProvider,
     pickStuckBaseline, updateStale,
     refreshNow: () => refreshLive(true)
