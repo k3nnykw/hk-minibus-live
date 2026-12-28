@@ -15,6 +15,8 @@ window.MBApp = (() => {
   const STORE_VIEW = 'mb_view';
   const STORE_GMAPS_KEY = 'mb_gmaps_key';
   const STORE_MAP_PROVIDER = 'mb_map_provider';
+  const STORE_TERMINUS = 'mb_terminus_memory';
+  const TERMINUS_TTL_MS = 12 * 60 * 1000;
   // Public browser Maps JS key restricted to https://k3nnykw.github.io/hk-minibus-live/*
   // (Maps JavaScript API only, daily quota capped within the 10k/mo free tier).
   const PUBLIC_GMAPS_KEY = 'AIzaSyCqS-80KxG5uUrGQsWRboDQhaUuY7-wO24';
@@ -29,6 +31,26 @@ window.MBApp = (() => {
       if (val == null) window.localStorage.removeItem(key);
       else window.localStorage.setItem(key, val);
     } catch (_) { /* storage unavailable / private mode */ }
+  }
+  function loadTerminusMemory(nowMs) {
+    const raw = safeGet(STORE_TERMINUS);
+    if (!raw) return {};
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch (_) { return {}; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const out = {};
+    for (const key of Object.keys(parsed)) {
+      const entry = parsed[key];
+      if (!entry || typeof entry !== 'object') continue;
+      const arrived = Number(entry.arrivedMs);
+      if (!Number.isFinite(arrived) || now - arrived > TERMINUS_TTL_MS) continue;
+      out[key] = entry;
+    }
+    return out;
+  }
+  function saveTerminusMemory(mem) {
+    safeSet(STORE_TERMINUS, JSON.stringify(mem || {}));
   }
   function esc(s) {
     return String(s == null ? '' : s)
@@ -146,6 +168,36 @@ window.MBApp = (() => {
     return `<span class="conf-badge ${c}"><span class="bars ${c}"><i></i><i></i><i></i></span>${esc(label || '')}</span>`;
   }
 
+  function etaTone(item) {
+    if (item && item.delayLevel === 'jam') return 'jam';
+    return (item && item.conf) || 'low';
+  }
+
+  function sigHtml(item, asPill) {
+    if (!item || item.conf === 'loop') return '';
+    if (item.conf === 'term') {
+      return asPill ? '<span class="sig-pill term">Observed</span>' : '<span class="sig term">Observed</span>';
+    }
+    const c = (item.conf === 'high' || item.conf === 'med' || item.conf === 'low') ? item.conf : 'low';
+    const core = `<span class="sig ${c}"><span class="sig-bars"><i></i><i></i><i></i></span>${esc(item.confLabel || '')}</span>`;
+    const sig = asPill ? `<span class="sig-pill ${c}">${core}</span>` : core;
+    const delay = item.delayTag
+      ? `<span class="delay-tag ${item.delayLevel === 'jam' ? 'jam' : 'warn'}">${esc(item.delayTag)}</span>`
+      : '';
+    return `<span class="sig-group">${sig}${delay}</span>`;
+  }
+
+  function busVisual(route, b) {
+    const isDirect = !!b && b.role === 'direct';
+    const routeColor = route === '69X' ? '#047857' : '#0369a1';
+    if (isDirect) {
+      return { cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct', color: routeColor };
+    }
+    if (b && b.delayLevel === 'jam') return { cls: 'jam', color: '#dc2626' };
+    if (b && b.role === 'turnaround') return { cls: 'turn', color: '#d97706' };
+    return { cls: 'loop', color: '#64748b' };
+  }
+
   function alertBoxHtml(alert) {
     if (!alert) return '';
     const cls = alert.kind === 'warn' ? 'warn' : 'ok';
@@ -191,6 +243,8 @@ window.MBApp = (() => {
   if (state.routeFilter !== 'all' && state.selectedStop.route !== state.routeFilter) {
     state.selectedStop = defaultStopForRoute(state.routeFilter);
   }
+  let terminusMemory = loadTerminusMemory(Date.now());
+  let lastLiveDataset = null;
 
   // ── Uncaught error capture for automated verification ──
   const mbErrors = [];
@@ -524,6 +578,12 @@ window.MBApp = (() => {
     state.error = null;
     state.errorDetail = '';
     state.dataset = ds;
+    if (window.MBData && typeof window.MBData.updateTerminusMemory === 'function') {
+      terminusMemory = window.MBData.updateTerminusMemory(terminusMemory, lastLiveDataset, ds, ds.polledMs);
+      saveTerminusMemory(terminusMemory);
+      ds.terminusMemory = terminusMemory;
+      lastLiveDataset = ds;
+    }
     if (Number.isFinite(ds.polledMs)) {
       pollHistory.push(ds);
       pollHistory = pollHistory.filter(s => s && Number.isFinite(s.polledMs) && (ds.polledMs - s.polledMs) <= 180000);
@@ -680,7 +740,7 @@ window.MBApp = (() => {
   return {
     state, init, render, setState, setView,
     normalizeStop, syncSelection, canFlipDirection,
-    confBadgeHtml, alertBoxHtml,
+    confBadgeHtml, alertBoxHtml, etaTone, sigHtml, busVisual,
     getGoogleMapsKey, getCustomGoogleMapsKey, setGoogleMapsKey, getMapProvider, setMapProvider,
     pickStuckBaseline, updateStale,
     refreshNow: () => refreshLive(true)
