@@ -49,11 +49,12 @@ self.addEventListener('fetch', (event) => {
 
   // Network-first (revalidating HTTP cache) so deploys take effect on the first refresh,
   // falling back to the precached shell when offline.
+  let cacheUpdate = Promise.resolve();
   const responsePromise = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
     .then((res) => {
       if (res && res.status === 200 && res.type === 'basic' && !res.redirected) {
         const clone = res.clone();
-        event.waitUntil(cacheOpen.then((cache) => cache.put(req, clone)).catch(() => {}));
+        cacheUpdate = cacheOpen.then((cache) => cache.put(req, clone)).catch(() => {});
       }
       return res;
     })
@@ -68,4 +69,5 @@ self.addEventListener('fetch', (event) => {
     );
 
   event.respondWith(responsePromise);
+  event.waitUntil(responsePromise.then(() => cacheUpdate).catch(() => {}));
 });
