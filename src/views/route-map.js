@@ -230,8 +230,8 @@ window.MBViewRouteMap = (() => {
     const lblEl = document.querySelector('.mb-sel-stop-lbl');
     const lblW = (lblEl && lblEl.offsetWidth) ? lblEl.offsetWidth : 116;
     const placed = [
-      { id: '__home_lbl', x: homePt.x - 10 - lblW / 2, y: homePt.y, w: lblW + 10, h: 24 },
-      { id: '__home_dot', x: homePt.x, y: homePt.y, w: 16, h: 16 }
+      { id: '__home_lbl', x: homePt.x - 10 - lblW / 2, y: homePt.y, w: lblW + 12, h: 26 },
+      { id: '__home_dot', x: homePt.x, y: homePt.y, w: 24, h: 24 }
     ];
     const allAnchorBoxes = [];
     for (const item of items) {
@@ -253,7 +253,8 @@ window.MBViewRouteMap = (() => {
       [0, -74], [0, 76], [136, 0], [-136, 0],
       [98, -72], [-98, -72], [98, 74], [-98, 74],
       [136, -64], [-136, -64], [136, 66], [-136, 66],
-      [0, -100], [0, 102]
+      [0, -100], [0, 102], [72, -96], [-72, -96], [72, 98], [-72, 98],
+      [0, -126], [0, 128]
     ];
 
     for (const item of sorted) {
@@ -275,16 +276,23 @@ window.MBViewRouteMap = (() => {
       const otherAnchors = validAnchors.filter(a => a.id !== item.id);
       const nearCorridor = Math.abs(pt.x - homePt.x) < 42;
       let best = null, bestScore = Infinity;
+      let fallback = null, fallbackScore = Infinity;
       for (const [dx, dy] of offsets) {
         const cx = Math.min(bounds.right - w / 2, Math.max(bounds.left + w / 2, pt.x + dx));
         const cy = Math.min(bounds.bottom - h / 2, Math.max(bounds.top + h / 2, pt.y + dy));
-        const collides = placed.some(p =>
+        const overlapBoxes = placed.filter(p =>
           Math.abs(cx - p.x) < (w + p.w) / 2 && Math.abs(cy - p.y) < (h + p.h) / 2
-        ) || otherAnchors.some(a =>
+        );
+        const hitsAnchor = otherAnchors.some(a =>
           Math.abs(cx - a.x) < (w + a.w) / 2 && Math.abs(cy - a.y) < (h + a.h) / 2
         );
-        if (collides) continue;
         const dist = Math.hypot(cx - pt.x, cy - pt.y);
+        if (overlapBoxes.length || hitsAnchor) {
+          const hitsHome = overlapBoxes.some(p => p.id === '__home_lbl' || p.id === '__home_dot');
+          const fbScore = dist + (hitsHome ? 5000 : 0) + overlapBoxes.length * 400 + (hitsAnchor ? 250 : 0);
+          if (fbScore < fallbackScore) { fallbackScore = fbScore; fallback = { x: cx, y: cy }; }
+          continue;
+        }
         const crossesBox = placed.some(p => segHitsBox(pt.x, pt.y, cx, cy, p)) ? 260 : 0;
         const crossesDot = otherAnchors.some(a => segHitsBox(pt.x, pt.y, cx, cy, a)) ? 220 : 0;
         const crossesLine = placedLeaders.some(l => segHitsSeg(pt.x, pt.y, cx, cy, l.x1, l.y1, l.x2, l.y2)) ? 1200 : 0;
@@ -296,9 +304,9 @@ window.MBViewRouteMap = (() => {
         if (score < bestScore) { bestScore = score; best = { x: cx, y: cy }; }
       }
       if (!best) {
-        best = {
+        best = fallback || {
           x: Math.min(bounds.right - w / 2, Math.max(bounds.left + w / 2, pt.x)),
-          y: Math.min(bounds.bottom - h / 2, Math.max(bounds.top + h / 2, pt.y - 24))
+          y: Math.min(bounds.bottom - h / 2, Math.max(bounds.top + h / 2, pt.y + 32))
         };
       }
       placed.push({ x: best.x, y: best.y, w, h });
@@ -1337,7 +1345,8 @@ window.MBViewRouteMap = (() => {
       const panelRight = (!currentMobile && panelEl) ? (panelEl.offsetWidth + 28) : 8;
       runDeclutter({
         toPt: (ll) => {
-          const p = proj.fromLatLngToContainerPixel({ lat: ll[0], lng: ll[1] });
+          const pt = new g.LatLng(ll[0], ll[1]);
+          const p = proj.fromLatLngToContainerPixel(pt);
           return p ? { x: p.x, y: p.y } : null;
         },
         size: { x: div.clientWidth || 0, y: div.clientHeight || 0 },

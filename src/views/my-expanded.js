@@ -118,7 +118,7 @@ window.MBViewMyExpanded = (() => {
     const td = tdCorridorFor(dataset, cfg.route);
     const bay = getTerritoryBay(dataset, cfg.route);
     const needsCallout = !!(alert && alert.kind !== 'ok');
-    const calloutCls = alert && alert.kind === 'jam' ? 'jam' : 'warn';
+    const calloutCls = ((alert && alert.kind === 'jam') || (td && td.level === 'jam')) ? 'jam' : 'warn';
     const tdCls = td ? (td.level === 'jam' ? 'jam' : (td.level === 'warn' ? 'warn' : 'ok')) : 'ok';
 
     const heroHtml = hero ? (() => {
@@ -204,7 +204,7 @@ window.MBViewMyExpanded = (() => {
               <span class="r-code ${pillCls}">${cfg.route}</span>
               <span class="me-dest">To ${cfg.dest}</span>
             </div>
-            <span class="me-fleet"><span class="me-dot live"></span>${fleet} GPS active</span>
+            <span class="me-fleet"><span class="me-dot ${fleet ? 'live' : 'empty'}"></span>${fleet} GPS active</span>
           </div>
           ${alert && alert.kind === 'ok' ? `
             <div class="sheet-status">

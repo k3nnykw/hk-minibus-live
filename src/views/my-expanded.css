@@ -147,6 +147,7 @@
   width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
 }
 .me-dot.live { background: #059669; }
+.me-dot.empty { background: #cbd5e1; }
 .me-dot.warn { background: #b45309; }
 .me-dot.jam  { background: #dc2626; }
 

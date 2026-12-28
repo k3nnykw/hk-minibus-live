@@ -114,9 +114,9 @@ window.MBViewMyCondensed = (() => {
         ` : ''}
 
         ${alert && (alert.kind === 'warn' || alert.kind === 'jam') ? `
-          <div class="mc-advisory ${alert.kind === 'jam' ? 'jam' : 'warn'}" role="status">
+          <div class="mc-advisory ${(alert.kind === 'jam' || (td && td.level === 'jam')) ? 'jam' : 'warn'}" role="status">
             <span class="mc-adv-ico" aria-hidden="true">!</span>
-            <span><strong>${esc(alert.title)}</strong>${tip ? ' ' + esc(tip) : ''}</span>
+            <span><strong>${esc(alert.title)}</strong>${tip ? ' — ' + esc(tip) : ''}</span>
           </div>
         ` : ''}
 

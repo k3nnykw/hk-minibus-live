@@ -89,7 +89,8 @@ window.MBViewRouteTimeline = (() => {
       ? Number(z.extraMin)
       : (z.delayMin != null && Number.isFinite(Number(z.delayMin)) ? Number(z.delayMin) : null);
     if (spd != null) return `${spd} km/h${extra != null ? ` (+${extra}m)` : ''}`;
-    if (z.label) return String(z.label);
+    if (extra != null) return `Slow (+${extra}m)`;
+    if (z.label && String(z.label).length <= 18) return String(z.label);
     return 'Slow traffic';
   }
 

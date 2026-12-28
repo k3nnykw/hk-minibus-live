@@ -1036,6 +1036,7 @@ window.MBData = (() => {
       isLive: true,
       slowZones: [{
         route: '58', dir: 'in', segStart: 8, segEnd: 9, place: 'Tin Wan',
+        speedKmh: 18, extraMin: 2, level: 'warn',
         label: 'Slow traffic near Tin Wan (~2 min extra)',
         coords: zoneCoords
       }],
