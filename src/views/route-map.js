@@ -26,6 +26,7 @@ window.MBViewRouteMap = (() => {
   let gmPolylines = [];
   let gmBusOverlays = [];
   let gmProjectionOverlay = null;
+  let gmDeclutterRaf = 0;
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -346,6 +347,11 @@ window.MBViewRouteMap = (() => {
     // Remember viewport before tearing down so bus selection / drawer toggles do not jump
     captureViewport();
     mountSeq += 1;
+    if (gmDeclutterRaf) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(gmDeclutterRaf);
+      else clearTimeout(gmDeclutterRaf);
+      gmDeclutterRaf = 0;
+    }
     const mapEl = document.getElementById('mbLeafletMap');
     if (mapEl) mapEl.classList.remove('is-google');
     const gmEvent = window.google && window.google.maps && window.google.maps.event;
@@ -1073,7 +1079,6 @@ window.MBViewRouteMap = (() => {
   function createHtmlOverlay(g, map, opts) {
     function HtmlOverlay() {
       this.latlng = opts.latlng;
-      this.offset = { x: 0, y: 0 };
       this.div = null;
     }
     HtmlOverlay.prototype = new g.OverlayView();
@@ -1091,6 +1096,7 @@ window.MBViewRouteMap = (() => {
       }
       this.div = d;
       this.getPanes().floatPane.appendChild(d);
+      if (opts.onDraw) opts.onDraw();
     };
     HtmlOverlay.prototype.draw = function () {
       if (!this.div) return;
@@ -1098,16 +1104,13 @@ window.MBViewRouteMap = (() => {
       if (!proj) return;
       const p = proj.fromLatLngToDivPixel(this.latlng);
       if (!p) return;
-      this.div.style.left = (p.x + this.offset.x) + 'px';
-      this.div.style.top = (p.y + this.offset.y) + 'px';
+      this.div.style.left = p.x + 'px';
+      this.div.style.top = p.y + 'px';
+      if (opts.onDraw) opts.onDraw();
     };
     HtmlOverlay.prototype.onRemove = function () {
       if (this.div && this.div.parentNode) this.div.parentNode.removeChild(this.div);
       this.div = null;
-    };
-    HtmlOverlay.prototype.setOffset = function (x, y) {
-      this.offset = { x, y };
-      this.draw();
     };
     const ov = new HtmlOverlay();
     ov.setMap(map);
@@ -1247,15 +1250,47 @@ window.MBViewRouteMap = (() => {
     const selList = window.MBData.STOPS[`${sel.route}_${sel.dir === 'out' ? '1' : '2'}`];
     const selStop = selList[sel.idx] || selList[0];
     const selLL = { lat: selStop.lat, lng: selStop.lon };
+    const pinItems = [];
+    const runGoogleDeclutter = () => {
+      if (seq !== mountSeq || !mapInst || mapKind !== 'google' || !gmProjectionOverlay) return;
+      const proj = gmProjectionOverlay.getProjection();
+      if (!proj) return;
+      const div = mapInst.getDiv();
+      const panelEl = document.querySelector('.rm-panel');
+      const panelRight = (!currentMobile && panelEl) ? (panelEl.offsetWidth + 28) : 8;
+      runDeclutter({
+        toPt: (ll) => {
+          const pt = new g.LatLng(ll[0], ll[1]);
+          const p = proj.fromLatLngToContainerPixel(pt);
+          return p ? { x: p.x, y: p.y } : null;
+        },
+        size: { x: div.clientWidth || 0, y: div.clientHeight || 0 },
+        compact: currentMobile,
+        panelRight,
+        homeLL: [selStop.lat, selStop.lon],
+        items: pinItems
+      });
+    };
+    const scheduleGoogleDeclutter = () => {
+      if (seq !== mountSeq || gmDeclutterRaf) return;
+      const run = () => {
+        gmDeclutterRaf = 0;
+        runGoogleDeclutter();
+      };
+      gmDeclutterRaf = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(run)
+        : setTimeout(run, 16);
+    };
+
     gmProjectionOverlay = createHtmlOverlay(g, mapInst, {
       latlng: selLL,
       className: 'rm-sel-ov',
       zIndex: 1100,
-      html: `<div class="mb-sel-stop"><div class="mb-sel-stop-lbl">★ ${esc(selStop.short)}</div><div class="mb-sel-stop-pin"></div></div>`
+      html: `<div class="mb-sel-stop"><div class="mb-sel-stop-lbl">★ ${esc(selStop.short)}</div><div class="mb-sel-stop-pin"></div></div>`,
+      onDraw: scheduleGoogleDeclutter
     });
 
     // Live GPS buses: serving ETA/loop pins with marker-local SVG leaders, non-serving dots below
-    const pinItems = [];
     const registerPin = (ll, color, cls, bgStyle, label, prio, onClick) => {
       const idx = pinItems.length;
       const id = 'pin_' + idx, lid = 'pin_line_' + idx;
@@ -1265,7 +1300,8 @@ window.MBViewRouteMap = (() => {
         zIndex: prio,
         title: label,
         html: pinHtml(id, lid, color, cls, bgStyle, label),
-        onClick
+        onClick,
+        onDraw: scheduleGoogleDeclutter
       });
       gmBusOverlays.push(ov);
       pinItems.push({ id, lid, ll, prio });
@@ -1315,33 +1351,8 @@ window.MBViewRouteMap = (() => {
       }
     }
 
-    const runGoogleDeclutter = () => {
-      if (!mapInst || mapKind !== 'google' || !gmProjectionOverlay) return;
-      const proj = gmProjectionOverlay.getProjection();
-      if (!proj) return;
-      const div = mapInst.getDiv();
-      const panelEl = document.querySelector('.rm-panel');
-      const panelRight = (!currentMobile && panelEl) ? (panelEl.offsetWidth + 28) : 8;
-      runDeclutter({
-        toPt: (ll) => {
-          const pt = new g.LatLng(ll[0], ll[1]);
-          const p = proj.fromLatLngToContainerPixel(pt);
-          return p ? { x: p.x, y: p.y } : null;
-        },
-        size: { x: div.clientWidth || 0, y: div.clientHeight || 0 },
-        compact: currentMobile,
-        panelRight,
-        homeLL: [selStop.lat, selStop.lon],
-        items: pinItems
-      });
-    };
-
-    gmListeners.push(g.event.addListener(mapInst, 'idle', runGoogleDeclutter));
-    g.event.trigger(mapInst, 'idle');
-    setTimeout(() => {
-      if (seq !== mountSeq) return;
-      if (mapKind === 'google' && mapInst) runGoogleDeclutter();
-    }, 60);
+    gmListeners.push(g.event.addListener(mapInst, 'idle', scheduleGoogleDeclutter));
+    scheduleGoogleDeclutter();
   }
 
   function mountGoogle(state, mobile, el, key) {
