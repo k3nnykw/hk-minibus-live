@@ -24,13 +24,6 @@ window.MBViewMyExpanded = (() => {
     return 'Real GPS bus still completing its return leg — driver break at the terminus varies between 1 and 4 min.';
   }
 
-  function hiddenGuessesLabel(count, isStale) {
-    const n = Number(count) || 0;
-    if (n <= 0) return isStale ? 'GPS only · Last saved buses' : 'GPS only · All live buses';
-    if (n === 1) return 'GPS only · 1 timetable guess hidden';
-    return `GPS only · ${n} timetable guesses hidden`;
-  }
-
   function renderRouteCard(dataset, state, cfg) {
     const arrivals = window.MBData.getStopArrivals(dataset, cfg.route, 'out', cfg.stopIdx).slice(0, 4);
     const alert = window.MBData.getRouteAlert(dataset, cfg.route, 'out', cfg.stopIdx);
@@ -93,10 +86,12 @@ window.MBViewMyExpanded = (() => {
     const ds = state.dataset;
     if (!ds) return '';
     const isDemo = !!state.isDemo || /^demo\b/i.test(ds.polledAt || '');
-    const isStale = !!(state.stale || ds.isStale);
+    const isStale = !isDemo && !!(state.stale || ds.isStale);
+    const pillText = isDemo ? 'Demo · GPS only' : (isStale ? 'Stale · GPS only' : (ds.isLive ? 'Live GPS' : 'Snapshot · GPS only'));
+    const dotCls = isDemo ? ' demo' : ((isStale || !ds.isLive) ? ' stale' : '');
     const subText = isDemo
       ? 'Demo rush-hour snapshot — tap any bus to see why we rate its confidence.'
-      : (isStale
+      : ((isStale || !ds.isLive)
         ? 'Showing the last saved GPS snapshot — tap any bus to see why we rate its confidence.'
         : 'Live GPS minibuses heading to your stop — tap any bus to see why we rate its confidence.');
 
@@ -109,8 +104,8 @@ window.MBViewMyExpanded = (() => {
               <p class="me-sub">${subText}</p>
             </div>
             <div class="me-trust-pill">
-              <span class="me-trust-dot${isDemo ? ' demo' : ''}${isStale ? ' stale' : ''}"></span>
-              <span>${isDemo ? 'Demo · ' : ''}${hiddenGuessesLabel(ds.ignoredScheduledHome, isStale)}</span>
+              <span class="me-trust-dot${dotCls}"></span>
+              <span>${pillText}</span>
             </div>
           </div>
 
