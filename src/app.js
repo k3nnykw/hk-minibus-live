@@ -766,7 +766,16 @@ window.MBApp = (() => {
     if (!state.isDemo) refreshLive(false);
 
     if ('serviceWorker' in navigator) {
-      try { navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch (_) { /* unsupported */ }
+      try {
+        const hadController = !!navigator.serviceWorker.controller;
+        let reloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController || reloaded) return;
+          reloaded = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+      } catch (_) { /* unsupported */ }
     }
   }
 

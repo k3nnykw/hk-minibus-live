@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'hk-minibus-live-';
-const CACHE_NAME = CACHE_PREFIX + 'v7';
+const CACHE_NAME = CACHE_PREFIX + 'v8';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -22,7 +22,9 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(SHELL_ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -44,31 +46,26 @@ self.addEventListener('fetch', (event) => {
 
   const isNav = req.mode === 'navigate';
   const cacheOpen = caches.open(CACHE_NAME);
-  const netPromise = fetch(req)
+
+  // Network-first (revalidating HTTP cache) so deploys take effect on the first refresh,
+  // falling back to the precached shell when offline.
+  const responsePromise = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
     .then((res) => {
       if (res && res.status === 200 && res.type === 'basic' && !res.redirected) {
-        return cacheOpen
-          .then((cache) => cache.put(req, res.clone()).catch(() => {}))
-          .then(() => res);
+        const clone = res.clone();
+        event.waitUntil(cacheOpen.then((cache) => cache.put(req, clone)).catch(() => {}));
       }
       return res;
     })
-    .catch(() => null);
+    .catch(() =>
+      cacheOpen.then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          if (isNav) return cache.match('./').then((fb) => fb || new Response('Offline', { status: 503 }));
+          return new Response('Offline', { status: 503 });
+        })
+      )
+    );
 
-  const responsePromise = cacheOpen.then((cache) =>
-    cache.match(req).then((cached) => {
-      if (cached) return cached;
-      return netPromise.then((res) => {
-        if (res && res.ok) return res;
-        if (isNav) {
-          return cache.match('./').then((fb) => fb || res || new Response('Offline', { status: 503 }));
-        }
-        return res || new Response('Offline', { status: 503 });
-      });
-    })
-  );
-
-  // Register both promises synchronously during the fetch event dispatch turn.
   event.respondWith(responsePromise);
-  event.waitUntil(netPromise);
 });
