@@ -1,4 +1,4 @@
-/* View 3: Full Route — Visual Bus Timeline (Interactive Any-Stop Perspective) */
+/* View 3: Full Route — Vertical Loop Bus Timeline (all 47 stops labeled, zero horizontal scroll) */
 window.MBViewRouteTimeline = (() => {
   function esc(s) {
     return String(s == null ? '' : s)
@@ -6,238 +6,338 @@ window.MBViewRouteTimeline = (() => {
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  // Greedy priority label placer guaranteeing zero x-collisions for ANY stop count/selection
-  function pickVisibleLabels(stops, sel, route, dir, padX, step) {
-    const n = stops.length;
-    const minGap = 78;
-    const placed = [];
-    const visible = new Set();
-
-    function tryPlace(idx) {
-      if (idx < 0 || idx >= n || visible.has(idx)) return;
-      const x = padX + idx * step;
-      if (placed.every(px => Math.abs(x - px) >= minGap)) {
-        visible.add(idx);
-        placed.push(x);
-      }
-    }
-
-    // Priority 1: Selected boarding stop
-    if (sel && sel.route === route && sel.dir === dir) tryPlace(sel.idx);
-    // Priority 2: Terminus endpoints
-    tryPlace(0);
-    tryPlace(n - 1);
-    // Priority 3: Home stop (Bel-Air Ph2)
-    stops.forEach((s, i) => { if (s.home) tryPlace(i); });
-    // Priority 4: Evenly spaced milestones
-    const stride = n <= 9 ? 2 : 3;
-    for (let i = stride; i < n - 1; i += stride) tryPlace(i);
-    // Fill any wide gaps
-    for (let i = 1; i < n - 1; i++) tryPlace(i);
-
-    return visible;
+  function clamp(v, lo, hi) {
+    return Math.min(hi, Math.max(lo, v));
   }
 
-  function renderLaneSvg(dataset, state, route, dir, activeBusId, selectableIds, boardingStop) {
-    const key = `${route}_${dir === 'out' ? '1' : '2'}`;
-    const stops = window.MBData.STOPS[key];
-    const buses = dataset.buses.filter(b => b.route === route && b.dir === dir);
-    const hasBoarding = !!boardingStop && boardingStop.route === route;
-    // Direct-vs-turnaround polarity matches active boarding direction (identical to route-map!)
-    const isTurnLane = hasBoarding ? (dir !== boardingStop.dir) : (dir === 'in');
-    const baseCol = route === '69X' ? '#059669' : '#0284c7';
-    const laneCol = isTurnLane ? '#d97706' : baseCol;
-    const W = 860, padX = 52, yLine = 52;
-    const n = stops.length;
-    const step = (W - padX * 2) / (n - 1);
-
-    let svg = '';
-
-    // Base route line
-    svg += `<line x1="${padX}" y1="${yLine}" x2="${W - padX}" y2="${yLine}" stroke="${laneCol}" stroke-width="${isTurnLane ? 3.5 : 5}" ${isTurnLane ? 'stroke-dasharray="7 5"' : ''} stroke-linecap="round" opacity="${isTurnLane ? 0.55 : 0.86}"/>`;
-
-    // Slow traffic segment highlight
-    for (const sz of (dataset.slowZones || [])) {
-      if (sz.route === route && sz.dir === dir) {
-        const x1 = padX + sz.segStart * step;
-        const x2 = padX + sz.segEnd * step;
-        const midX = (x1 + x2) / 2;
-        svg += `<line x1="${x1}" y1="${yLine}" x2="${x2}" y2="${yLine}" stroke="#f97316" stroke-width="10" stroke-linecap="round" opacity="0.25"/>`;
-        svg += `<line x1="${x1}" y1="${yLine}" x2="${x2}" y2="${yLine}" stroke="#ea580c" stroke-width="4.2" stroke-linecap="round"/>`;
-        svg += `<rect x="${midX - 38}" y="${yLine + 35}" width="76" height="17" rx="8.5" fill="#fff7ed" stroke="#fed7aa" stroke-width="1"/>`;
-        svg += `<text x="${midX}" y="${yLine + 46.5}" text-anchor="middle" fill="#c2410c" font-size="9.2" font-weight="700">Slow traffic</text>`;
-      }
-    }
-
-    // Stops with collision-free labels
-    const visibleLabels = pickVisibleLabels(stops, boardingStop, route, dir, padX, step);
-    for (let i = 0; i < n; i++) {
-      const s = stops[i];
-      const x = padX + i * step;
-      const isSelected = hasBoarding && boardingStop.dir === dir && boardingStop.idx === i;
-      const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
-      const labelX = i === 0 ? Math.max(8, x - 6) : (i === n - 1 ? Math.min(W - 8, x + 6) : x);
-
-      svg += `
-        <g class="rt-stop-hit" data-act="selectStop" data-route="${esc(route)}" data-dir="${esc(dir)}" data-idx="${i}">
-          <title>${esc(s.name)} — Click to check arrivals from here</title>
-          <circle cx="${x}" cy="${yLine}" r="13" fill="transparent"/>
-          ${isSelected ? `<circle cx="${x}" cy="${yLine}" r="11" fill="rgba(109,40,217,0.16)"/>` : ''}
-          <circle class="stop-ring" cx="${x}" cy="${yLine}" r="${isSelected ? 6.5 : (s.home ? 4.8 : 3.8)}"
-            fill="${isSelected ? '#6d28d9' : '#ffffff'}"
-            stroke="${isSelected ? '#ffffff' : laneCol}"
-            stroke-width="${isSelected ? 2.5 : 2}"/>
-          ${visibleLabels.has(i) ? `
-            <text x="${labelX}" y="${yLine + 24}" text-anchor="${anchor}"
-              fill="${isSelected ? '#5b21b6' : '#475569'}"
-              font-size="${isSelected ? 10.5 : 9.8}" font-weight="${isSelected ? 800 : 600}">
-              ${isSelected ? '★ ' + esc(s.short) : esc(s.short)}
-            </text>
-          ` : ''}
-        </g>
-      `;
-    }
-
-    // Cluster ONLY genuinely close/bunched dots (< 30px), and run a 1D left-to-right pill de-overlap pass!
-    const sortedBuses = [...buses].sort((a, b) => a.pos - b.pos);
-    const clusters = [];
-    for (const b of sortedBuses) {
-      const bx = padX + Math.max(0, Math.min(n - 1, b.pos)) * step;
-      const last = clusters[clusters.length - 1];
-      const shouldCluster = last && (Math.abs(bx - last.avgX) < 30 || (b.bunched && last.items.some(it => it.b.bunched) && Math.abs(bx - last.avgX) < 52));
-      if (shouldCluster) {
-        last.items.push({ b, bx });
-        last.avgX = last.items.reduce((acc, it) => acc + it.bx, 0) / last.items.length;
-      } else {
-        clusters.push({ avgX: bx, items: [{ b, bx }] });
-      }
-    }
-
-    // Build top pills first and run 1D left-to-right de-overlap with >= 6px gap
-    const pillSpecs = clusters.map(cl => {
-      if (cl.items.length > 1) {
-        const isBunchedCl = cl.items.some(it => it.b.bunched);
-        const tag = isBunchedCl ? `${cl.items.length} bunched` : `${cl.items.length} buses`;
-        const w = Math.max(68, Math.ceil(tag.length * 6.4 + 16));
-        return { cl, tag, w, cx: cl.avgX, isMulti: true, isBunchedCl };
-      }
-      const b = cl.items[0].b;
-      let tag = '';
-      if (hasBoarding) {
-        const ev = window.MBData.evaluateBusForStop(b, boardingStop.route, boardingStop.dir, boardingStop.idx);
-        if (ev) tag = ev.etaLabel;
-        else if (b.dir === boardingStop.dir && b.pos > boardingStop.idx) tag = b.bunched ? 'Bunched' : 'Passed';
-        else tag = isTurnLane ? 'Returning' : 'En route';
-      } else {
-        tag = b.bunched ? 'Bunched' : (isTurnLane ? 'Returning' : 'En route');
-      }
-      const w = Math.max(62, Math.ceil(tag.length * 6.4 + 16));
-      return { cl, tag, w, cx: cl.items[0].bx, isMulti: false, isBunchedCl: false };
-    });
-
-    // 1D pill de-overlap (left-to-right push + right-edge clamp)
-    let prevRight = 6;
-    for (const ps of pillSpecs) {
-      let left = Math.max(8, Math.min(W - ps.w - 8, ps.cx - ps.w / 2));
-      if (left < prevRight + 6) left = prevRight + 6;
-      ps.left = left;
-      prevRight = left + ps.w;
-    }
-    if (pillSpecs.length) {
-      const last = pillSpecs[pillSpecs.length - 1];
-      const overflow = (last.left + last.w) - (W - 8);
-      if (overflow > 0) {
-        last.left -= overflow;
-        for (let i = pillSpecs.length - 2; i >= 0; i--) {
-          const maxLeft = pillSpecs[i + 1].left - 6 - pillSpecs[i].w;
-          if (pillSpecs[i].left > maxLeft) pillSpecs[i].left = Math.max(8, maxLeft);
-        }
-      }
-    }
-
-    for (const ps of pillSpecs) {
-      const cl = ps.cl;
-      if (ps.isMulti) {
-        const bg = ps.isBunchedCl ? '#fff7ed' : '#f8fafc';
-        const bd = ps.isBunchedCl ? '#fb923c' : '#94a3b8';
-        const tx = ps.isBunchedCl ? '#c2410c' : '#334155';
-        svg += `
-          <rect x="${ps.left}" y="${yLine - 34}" width="${ps.w}" height="18" rx="9" fill="${bg}" stroke="${bd}" stroke-width="1.2"/>
-          <text x="${ps.left + ps.w / 2}" y="${yLine - 22}" text-anchor="middle" fill="${tx}" font-size="9.5" font-weight="800">${esc(ps.tag)}</text>
-        `;
-      }
-
-      cl.items.forEach(({ b, bx }, k) => {
-        const isSel = b.id === activeBusId;
-        const canSelect = selectableIds.has(b.id);
-        const fill = (b.bunched || b.slow) ? '#ea580c' : (isTurnLane ? '#d97706' : baseCol);
-        const drawX = cl.items.length > 1 ? bx + (k - (cl.items.length - 1) / 2) * 11 : bx;
-
-        svg += `
-          <g ${canSelect ? `class="rt-bus-hit" data-act="selectBus" data-id="${esc(b.id)}"` : ''}>
-            <title>${esc(b.route)} · ${esc(b.where)}</title>
-            ${!ps.isMulti ? `
-              <rect x="${ps.left}" y="${yLine - 34}" width="${ps.w}" height="18" rx="9" fill="#ffffff" stroke="${fill}" stroke-width="1.2"/>
-              <text x="${ps.left + ps.w / 2}" y="${yLine - 22}" text-anchor="middle" fill="${fill}" font-size="9.5" font-weight="800">${esc(ps.tag)}</text>
-            ` : ''}
-            <g transform="translate(${drawX},${yLine})">
-              ${isSel ? `<circle r="13.5" fill="rgba(109,40,217,0.16)" stroke="#6d28d9" stroke-width="2"/>` : ''}
-              <circle r="8.5" fill="${fill}" stroke="#ffffff" stroke-width="2.2"/>
-              <path d="M-2.2,-2.8 L3.2,0 L-2.2,2.8 Z" fill="#ffffff"/>
-            </g>
-          </g>
-        `;
-      });
-    }
-
-    return `<svg class="rt-svg" viewBox="0 0 ${W} 108">${svg}</svg>`;
+  function shortEta(label) {
+    const s = String(label || '');
+    if (!s) return '—';
+    if (/arriving/i.test(s)) return 'Now';
+    return s.replace(/\s*min\b/i, 'm').replace(/\s+/g, ' ').trim();
   }
 
-  function renderRouteCard(dataset, state, route, title, activeBusId, selectableIds, boardingStop) {
-    const outStops = window.MBData.STOPS[`${route}_1`];
-    const inStops  = window.MBData.STOPS[`${route}_2`];
-    const outCount = dataset.buses.filter(b => b.route === route && b.dir === 'out').length;
-    const inCount  = dataset.buses.filter(b => b.route === route && b.dir === 'in').length;
-    const pillCls  = route === '69X' ? 'r69x' : 'r58';
-    const activeCls = route === '69X' ? 'out-69x' : 'out-58';
-    const hasBoarding = !!boardingStop && boardingStop.route === route;
-    const outIsTurn = hasBoarding && boardingStop.dir === 'in';
-    const inIsTurn = hasBoarding ? boardingStop.dir === 'out' : true;
+  function laneKey(route, dir) {
+    return `${route}_${dir === 'out' ? '1' : '2'}`;
+  }
+
+  function segDrive(key, fromIdx, toIdx) {
+    const seg = window.MBData.SEG_MIN && window.MBData.SEG_MIN[key];
+    const a = Math.min(fromIdx, toIdx), b = Math.max(fromIdx, toIdx);
+    if (!Array.isArray(seg)) return Math.max(0, b - a) * 2;
+    let sum = 0;
+    for (let s = a; s < b; s++) sum += (seg[s] != null ? seg[s] : 2);
+    return sum;
+  }
+
+  // Shared visual styling for bus pills (prefers MBApp.busVisual when present)
+  function busVisual(route, b) {
+    if (window.MBApp && typeof window.MBApp.busVisual === 'function') {
+      try {
+        const v = window.MBApp.busVisual(route, b);
+        if (v && v.cls) return v;
+      } catch (_) { /* fall through */ }
+    }
+    const routeCol = route === '69X' ? '#047857' : '#0369a1';
+    if (b.role === 'direct') {
+      return {
+        cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct',
+        dotColor: routeCol,
+        bgStyle: ` style="background:${routeCol}"`
+      };
+    }
+    if (b.delayLevel === 'jam') return { cls: 'jam', dotColor: '#dc2626', bgStyle: '' };
+    if (b.role === 'turnaround') return { cls: 'turn', dotColor: '#d97706', bgStyle: '' };
+    return { cls: 'loop', dotColor: '#64748b', bgStyle: '' };
+  }
+
+  function getBayMemory(ds, route, forDir) {
+    const mem = ds && ds.terminusMemory;
+    if (!mem || typeof mem !== 'object') return null;
+    let entry = mem[`${route}_${forDir}`];
+    if (!entry) {
+      for (const k in mem) {
+        const v = mem[k];
+        if (v && v.route === route && v.forDir === forDir) { entry = v; break; }
+      }
+    }
+    if (!entry) return null;
+    let agoMin = null;
+    if (Number.isFinite(Number(entry.agoMin))) agoMin = Number(entry.agoMin);
+    else if (Number.isFinite(entry.arrivedMs) && Number.isFinite(ds.polledMs)) {
+      agoMin = Math.max(0, Math.round((ds.polledMs - entry.arrivedMs) / 60000));
+    }
+    return { place: entry.place || '', agoMin };
+  }
+
+  function bayText(mem) {
+    return mem && mem.agoMin != null
+      ? ` · Observed at bay (~${mem.agoMin}m ago)`
+      : ' · Observed at bay';
+  }
+
+  function zoneLevel(z) {
+    if (z.level === 'jam' || z.level === 'warn') return z.level;
+    const spd = Number(z.speedKmh);
+    if (Number.isFinite(spd) && spd > 0 && spd < 20) return 'jam';
+    return 'warn';
+  }
+
+  function zoneLabel(z) {
+    const spd = z.speedKmh != null && Number.isFinite(Number(z.speedKmh)) ? Number(z.speedKmh) : null;
+    const extra = z.extraMin != null && Number.isFinite(Number(z.extraMin))
+      ? Number(z.extraMin)
+      : (z.delayMin != null && Number.isFinite(Number(z.delayMin)) ? Number(z.delayMin) : null);
+    if (spd != null) return `${spd} km/h${extra != null ? ` (+${extra}m)` : ''}`;
+    if (z.label) return String(z.label);
+    return 'Slow traffic';
+  }
+
+  function collectZones(ds) {
+    const list = Array.isArray(ds.slowZones) && ds.slowZones.length
+      ? ds.slowZones
+      : (ds.tdTraffic && Array.isArray(ds.tdTraffic.tdSlowZones) ? ds.tdTraffic.tdSlowZones : []);
+    return list.filter(z => z && z.route && z.dir && Number.isFinite(Number(z.segStart)) && Number.isFinite(Number(z.segEnd)));
+  }
+
+  // Build one bus's timeline item (role + ETA to boarding stop) with pure-GPS fallback
+  function buildLaneItem(bus, route, boardingStop, ds, arrMap) {
+    const arr = arrMap.get(bus.id);
+    if (arr) {
+      const role = arr.role || (bus.dir === 'out' ? 'direct' : 'turnaround');
+      return {
+        bus, role,
+        etaLabel: arr.etaLabel || '—',
+        shortEta: shortEta(arr.etaLabel),
+        delayLevel: arr.delayLevel || null,
+        delayTag: arr.delayTag || null,
+        where: arr.where || bus.where || ''
+      };
+    }
+    const key = laneKey(route, bus.dir);
+    const stops = window.MBData.STOPS[key] || [];
+    const n = stops.length;
+    const pos = clamp(Number(bus.pos) || 0, 0, Math.max(0, n - 1));
+    let role, etaLabel;
+    if (!boardingStop || boardingStop.route !== route) {
+      role = bus.dir === 'out' ? 'direct' : 'turnaround';
+      const m = Math.max(1, Math.round(segDrive(key, Math.floor(pos), n - 1)));
+      etaLabel = role === 'direct' ? `${m} min` : `~${m + 2}–${m + 6} min`;
+    } else {
+      const targetKey = laneKey(route, boardingStop.dir);
+      if (bus.dir !== boardingStop.dir) {
+        role = 'turnaround';
+        const toTerm = segDrive(key, Math.floor(pos), n - 1);
+        const fromTerm = segDrive(targetKey, 0, boardingStop.idx);
+        const lo = Math.max(2, Math.round(toTerm + 1 + fromTerm));
+        const hi = Math.max(lo + 2, Math.round(toTerm + 4 + fromTerm));
+        etaLabel = `~${lo}–${hi} min`;
+      } else if (bus.pos > boardingStop.idx) {
+        role = 'loop';
+        const oppDir = boardingStop.dir === 'out' ? 'in' : 'out';
+        const oppKey = laneKey(route, oppDir);
+        const oppStops = window.MBData.STOPS[oppKey] || [];
+        const remOut = segDrive(key, Math.floor(pos), n - 1);
+        const fullOpp = segDrive(oppKey, 0, oppStops.length - 1);
+        const toStop = segDrive(targetKey, 0, boardingStop.idx);
+        const lo = Math.max(4, Math.round(remOut + 2 + fullOpp + toStop));
+        const hi = Math.max(lo + 4, Math.round(remOut + 5 + fullOpp + toStop + 2));
+        etaLabel = `~${lo}–${hi} min`;
+      } else {
+        role = 'direct';
+        const m = Math.max(0, Math.round(segDrive(key, Math.floor(pos), boardingStop.idx)));
+        etaLabel = m <= 0 ? 'Arriving' : `${m} min`;
+      }
+    }
+    return {
+      bus, role, etaLabel, shortEta: shortEta(etaLabel),
+      delayLevel: null, delayTag: null, where: bus.where || ''
+    };
+  }
+
+  function buildCardData(ds, route, boardingStop) {
+    const outStops = window.MBData.STOPS[`${route}_1`] || [];
+    const topTerm = outStops.length ? outStops[0].short : '';
+    const botTerm = outStops.length ? outStops[outStops.length - 1].short : '';
+    const allBuses = Array.isArray(ds.buses) ? ds.buses : [];
+    const routeBuses = allBuses.filter(b => b && b.route === route);
+    const arrMap = new Map();
+    if (boardingStop && boardingStop.route === route && typeof window.MBData.getStopArrivals === 'function') {
+      const arrs = window.MBData.getStopArrivals(ds, route, boardingStop.dir, boardingStop.idx, ds.tdTraffic);
+      for (const a of arrs) if (a && a.bus) arrMap.set(a.bus.id, a);
+    }
+    const items = routeBuses.map(b => buildLaneItem(b, route, boardingStop, ds, arrMap));
+    const fleet = items.length;
+    const counts = { direct: 0, turnaround: 0, loop: 0 };
+    items.forEach(it => { if (counts[it.role] != null) counts[it.role]++; });
+    let statusText = `${fleet} GPS active`;
+    if (boardingStop && boardingStop.route === route) {
+      const parts = [];
+      if (counts.direct) parts.push(`${counts.direct} on your side`);
+      if (counts.turnaround) parts.push(`${counts.turnaround} returning`);
+      if (counts.loop) parts.push(`${counts.loop} on loop`);
+      statusText = parts.length ? parts.join(' · ') : 'No live GPS';
+    } else if (!fleet) {
+      statusText = 'No live GPS';
+    }
+    const corridor = (ds.tdTraffic && ds.tdTraffic.routeCorridors && ds.tdTraffic.routeCorridors[route]) || null;
+    const zones = collectZones(ds).filter(z => z.route === route);
+    const hasJam = (corridor && corridor.level === 'jam') || zones.some(z => zoneLevel(z) === 'jam');
+    const hasWarn = (corridor && (corridor.level === 'warn' || corridor.level === 'jam')) || zones.length > 0;
+    const statusKind = hasJam ? 'jam' : (hasWarn ? 'warn' : '');
+    const tdTone = corridor && corridor.level === 'jam' ? 'jam' : (corridor && corridor.level === 'warn' ? 'warn' : 'ok');
+    return {
+      route, topTerm, botTerm, fleet, items, counts, statusText, statusKind, corridor, tdTone, zones,
+      memTop: getBayMemory(ds, route, 'out'),
+      memBot: getBayMemory(ds, route, 'in')
+    };
+  }
+
+  function pctOf(pos, n, invert) {
+    const frac = clamp(pos / Math.max(1, n - 1), 0, 1);
+    const p = invert ? (1 - frac) : frac;
+    return 3 + p * 94;
+  }
+
+  function displayPos(pos, n) {
+    const seg = clamp(Math.floor(pos), 0, Math.max(0, n - 2));
+    const padFrac = n >= 10 ? 0.45 : 0.30;
+    const frac = clamp(pos - seg, padFrac, 1 - padFrac);
+    return seg + frac;
+  }
+
+  function renderVerticalLane(ds, state, route, dir, card, boardingStop, activeBusId, invert, stackedMobile) {
+    const key = laneKey(route, dir);
+    const stops = window.MBData.STOPS[key] || [];
+    const n = stops.length;
+    const isReturn = dir === 'in';
+    const col = route === '69X' ? '#047857' : '#0369a1';
+    const laneItems = card.items.filter(it => it.bus.dir === dir);
+    const arrow = invert ? '↑' : '↓';
+    const pillLabel = (it) => it.role === 'loop' ? `${it.shortEta} ↻` : `${it.shortEta} ${arrow}`;
+
+    // Bus dots NEVER touch stop circles or the selected-stop ring
+    const placed = laneItems.map(it => ({
+      it,
+      lbl: pillLabel(it),
+      p: pctOf(displayPos(Number(it.bus.pos) || 0, n), n, invert)
+    }));
+    placed.forEach(x => { x.widthPx = Math.ceil(x.lbl.length * 7.2 + 24); });
+
+    let zonesHtml = '';
+    for (const z of card.zones) {
+      if (z.dir !== dir) continue;
+      const s0 = clamp(Number(z.segStart) || 0, 0, n - 1);
+      const s1 = clamp(Number(z.segEnd) || 0, 0, n - 1);
+      if (s1 <= s0) continue;
+      const p0 = pctOf(s0, n, invert), p1 = pctOf(s1, n, invert);
+      const lo = Math.min(p0, p1), hi = Math.max(p0, p1), h = hi - lo;
+      const level = zoneLevel(z);
+      zonesHtml += `<div class="vtrack-jam ${level === 'jam' ? '' : 'warn'}" style="top:${lo.toFixed(2)}%;height:${h.toFixed(2)}%"></div>`;
+      const label = zoneLabel(z);
+      const inCandidates = [lo + h * 0.14, lo + h * 0.86, lo + h * 0.5];
+      let bestP = inCandidates[0], bestClear = -1;
+      for (const c of inCandidates) {
+        const minGap = placed.length ? Math.min(...placed.map(b => Math.abs(b.p - c))) : 99;
+        if (minGap > bestClear) { bestClear = minGap; bestP = c; }
+      }
+      const minNeeded = stackedMobile ? 7.0 : 5.2;
+      let posStyle = `top:${bestP.toFixed(2)}%`;
+      if (bestClear < minNeeded) {
+        const mid = (lo + hi) / 2;
+        const nearby = placed.filter(b => Math.abs(b.p - mid) < minNeeded + 3);
+        const rightPx = (nearby.length ? Math.max(...nearby.map(b => b.widthPx)) : 60) + 10;
+        posStyle = `top:${mid.toFixed(2)}%;right:${rightPx}px`;
+      }
+      zonesHtml += `<span class="vtrack-jam-lbl ${level}" style="${posStyle}">${esc(label)}</span>`;
+    }
+
+    const stopsHtml = stops.map((s, i) => {
+      const isSelected = !!boardingStop && boardingStop.route === route && boardingStop.dir === dir && boardingStop.idx === i;
+      const isHome = !!s.home;
+      const isTerm = i === 0 || i === n - 1;
+      const cls = ['vstop', isTerm ? 'term' : '', isHome ? 'home' : '', isSelected ? 'selected' : ''].filter(Boolean).join(' ');
+      return `
+        <button type="button" class="${cls}" style="top:${pctOf(i, n, invert).toFixed(2)}%"
+          data-act="selectStop" data-route="${esc(route)}" data-dir="${esc(dir)}" data-idx="${i}"
+          title="${esc(s.name)} — Check arrivals from here">
+          <span class="vstop-dot"></span>
+          <span class="vstop-name">${esc(s.short)}</span>
+          ${isSelected ? `<span class="vstop-you">You</span>` : ''}
+        </button>`;
+    }).join('');
+
+    const busesHtml = placed.map(x => {
+      const v = busVisual(route, x.it);
+      const topStr = x.p.toFixed(2) + '%';
+      const selCls = x.it.bus.id === activeBusId ? ' selected' : '';
+      const bg = String((v && v.bgStyle) || '').trim();
+      const bgStyleAttr = bg ? (bg.startsWith('style=') ? ' ' + bg : ' ' + bg) : '';
+      return `
+        <span class="vbus-line" style="top:${topStr}"></span>
+        <div class="vbus" style="top:${topStr}">
+          <span class="vbus-dot" style="background:${esc((v && v.dotColor) || '#64748b')}"></span>
+          <button type="button" class="vbus-pill ${esc((v && v.cls) || 'loop')}${selCls}"${bgStyleAttr} data-act="selectBus" data-id="${esc(x.it.bus.id)}" title="${esc(x.it.bus.route)} · ${esc(x.it.where || '')}">${esc(x.lbl)}</button>
+        </div>`;
+    }).join('');
 
     return `
-      <section class="rt-track-card">
-        <div class="rt-card-head">
-          <div class="rt-card-head-left">
-            <span class="route-pill ${pillCls}">${esc(route)}</span>
-            <span class="rt-card-route-name">${esc(title)}</span>
-          </div>
-          <span class="rt-card-hint">Tap any stop circle to check arrivals from there</span>
-        </div>
+      <div class="vtrack">
+        <div class="vtrack-rail ${isReturn ? 'dashed' : ''}"${isReturn ? '' : ` style="background:${col}"`}></div>
+        ${zonesHtml}
+        ${stopsHtml}
+        ${busesHtml}
+      </div>`;
+  }
+  function renderRouteCard(card, ds, state, boardingStop, activeBusId, isMobile) {
+    const route = card.route;
+    const is58 = route === '58';
+    const activeCls = is58 ? 'out-58' : 'out-69x';
+    const title = is58 ? 'Aberdeen ↔ Kennedy Town' : 'Cyberport ↔ Causeway Bay';
+    const pillCls = is58 ? 'r58' : 'r69x';
+    const topText = `↻ Turns around at ${esc(card.topTerm)}${card.memTop ? bayText(card.memTop) : ''}`;
+    const botText = `↻ Turns around at ${esc(card.botTerm)}${card.memBot ? bayText(card.memBot) : ''}`;
 
-        <div class="rt-lane-block">
-          <div class="rt-lane-hdr ${outIsTurn ? 'ret' : activeCls}">
-            <span>OUTBOUND · ${esc(outStops[0].short)} → ${esc(outStops[outStops.length - 1].short)}${outIsTurn ? ' (turns around)' : ''}</span>
-            <span class="rt-lane-count">${outCount} live GPS</span>
-          </div>
-          <div class="rt-svg-wrap">
-            <div class="rt-svg-scroll">${renderLaneSvg(dataset, state, route, 'out', activeBusId, selectableIds, boardingStop)}</div>
-          </div>
+    const lanesHtml = isMobile ? `
+      <div class="tl-turn-bar top ${card.memTop ? 'has-bay' : ''}">${topText}</div>
+      <div class="tl-col">
+        <div class="tl-col-hdr ${activeCls}"><span>↓ Outbound</span><span>${esc(card.topTerm)} → ${esc(card.botTerm)}</span></div>
+        ${renderVerticalLane(ds, state, route, 'out', card, boardingStop, activeBusId, false, true)}
+      </div>
+      <div class="tl-turn-bar mid ${card.memBot ? 'has-bay' : ''}">${botText}</div>
+      <div class="tl-col">
+        <div class="tl-col-hdr ret"><span>↓ Return</span><span>${esc(card.botTerm)} → ${esc(card.topTerm)}</span></div>
+        ${renderVerticalLane(ds, state, route, 'in', card, boardingStop, activeBusId, false, true)}
+      </div>
+      <div class="tl-turn-bar bot">↻ Returns to ${esc(card.topTerm)}</div>` : `
+      <div class="tl-turn-bar top ${card.memTop ? 'has-bay' : ''}">${topText}</div>
+      <div class="tl-cols">
+        <div class="tl-col">
+          <div class="tl-col-hdr ${activeCls}"><span>↓ Outbound</span><span>To ${esc(card.botTerm)}</span></div>
+          ${renderVerticalLane(ds, state, route, 'out', card, boardingStop, activeBusId, false, false)}
         </div>
-
-        <div class="rt-lane-divider"></div>
-
-        <div class="rt-lane-block">
-          <div class="rt-lane-hdr ${inIsTurn ? 'ret' : activeCls}">
-            <span>RETURN · ${esc(inStops[0].short)} → ${esc(inStops[inStops.length - 1].short)}${inIsTurn ? ' (turns around)' : ''}</span>
-            <span class="rt-lane-count">${inCount} live GPS</span>
-          </div>
-          <div class="rt-svg-wrap">
-            <div class="rt-svg-scroll">${renderLaneSvg(dataset, state, route, 'in', activeBusId, selectableIds, boardingStop)}</div>
-          </div>
-          <div class="rt-swipe-hint">Swipe track horizontally →</div>
+        <div class="tl-col">
+          <div class="tl-col-hdr ret"><span>↑ Return</span><span>Back to ${esc(card.topTerm)}</span></div>
+          ${renderVerticalLane(ds, state, route, 'in', card, boardingStop, activeBusId, true, false)}
         </div>
-      </section>
-    `;
+      </div>
+      <div class="tl-turn-bar bot ${card.memBot ? 'has-bay' : ''}">${botText}</div>`;
+
+    return `
+      <section class="tl-card ${is58 ? 's58' : ''}">
+        <div class="tl-head">
+          <div class="tl-route-id">
+            <span class="r-code ${pillCls}">${esc(route)}</span>
+            <span class="tl-route-title">${esc(title)}</span>
+          </div>
+          <span class="tl-fleet${card.fleet ? '' : ' empty'}"><span class="tl-dot"></span>${card.fleet} GPS active</span>
+        </div>
+        <div class="tl-td-strip ${card.statusKind}">
+          <span class="tl-status">${esc(card.statusText)}</span>
+          ${card.corridor && card.corridor.text ? `<span class="td-speed ${card.tdTone}">TD · ${esc(card.corridor.text)}</span>` : ''}
+        </div>
+        ${lanesHtml}
+      </section>`;
   }
 
   function renderStopOptions(sel) {
@@ -248,17 +348,15 @@ window.MBViewRouteTimeline = (() => {
       { label: '69X · Return (Causeway Bay → Cyberport)', prefix: '69X Ret', route: '69X', dir: 'in', key: '69X_2' }
     ];
     return groups.map(g => {
-      const list = window.MBData.STOPS[g.key];
-      // Exclude alight-only final terminus from boarding dropdown
+      const list = window.MBData.STOPS[g.key] || [];
       return `
         <optgroup label="${esc(g.label)}">
           ${list.slice(0, -1).map((s, idx) => {
             const val = `${g.route}|${g.dir}|${idx}`;
-            const isSel = sel.route === g.route && sel.dir === g.dir && sel.idx === idx;
+            const isSel = sel && sel.route === g.route && sel.dir === g.dir && sel.idx === idx;
             return `<option value="${esc(val)}" ${isSel ? 'selected' : ''}>${esc(g.prefix)} · ${esc(s.name)}${s.home ? ' ★' : ''}</option>`;
           }).join('')}
-        </optgroup>
-      `;
+        </optgroup>`;
     }).join('');
   }
 
@@ -268,165 +366,143 @@ window.MBViewRouteTimeline = (() => {
         <div class="rt-container">
           <div class="rt-header">
             <div>
-              <h1 class="rt-title">Full Route · Visual Bus Timeline</h1>
-              <p class="rt-sub">Spot bus bunching, empty gaps, and slow traffic across the whole route — tap any stop to check arrivals from there.</p>
+              <h1 class="rt-title">Full Route · Vertical Loop Bus Timeline</h1>
+              <div class="rt-sub">All 47 stops across 69X &amp; 58 — every stop labeled, no horizontal scrolling.</div>
             </div>
           </div>
-          <div class="rt-track-card rt-state-card">
+          <div class="tl-card rt-state-card">
             <div class="rt-state-title">Waiting for live GPS data…</div>
             <div class="rt-state-sub">No dataset is loaded yet. Tap <strong>Refresh Live</strong> in the top bar to pull Hong Kong eGMB live positions.</div>
           </div>
         </div>
-      </div>
-    `;
+      </div>`;
   }
 
-  function render(state) {
+  function roleCopy(role) {
+    if (role === 'direct') return 'On your side of the road';
+    if (role === 'loop') return 'Full loop ↻';
+    return 'Returning to turn around first';
+  }
+
+  function render(state, mobile) {
     if (!state || !state.dataset) return renderLoading();
     const ds = state.dataset;
-    const sel = state.selectedStop;
-    const companion = state.routeFilter === 'all' ? window.MBData.findCompanionStop(sel.route, sel.dir, sel.idx) : null;
+    const isMobile = typeof mobile === 'boolean' ? mobile : (window.innerWidth <= 768);
+    const sel = state.selectedStop || { route: '58', dir: 'out', idx: 4 };
+    const companion = state.routeFilter === 'all'
+      ? window.MBData.findCompanionStop(sel.route, sel.dir, sel.idx)
+      : null;
     const activeStops = companion ? [sel, companion] : [sel];
 
     const sections = activeStops.map(stop => {
-      const key = `${stop.route}_${stop.dir === 'out' ? '1' : '2'}`;
-      const list = window.MBData.STOPS[key];
-      return {
-        stop,
-        stopObj: list[stop.idx] || list[0],
-        destName: list[list.length - 1].short,
-        arrivals: window.MBData.getStopArrivals(ds, stop.route, stop.dir, stop.idx),
-        alert: window.MBData.getRouteAlert(ds, stop.route, stop.dir, stop.idx)
-      };
+      const list = window.MBData.STOPS[laneKey(stop.route, stop.dir)] || [];
+      const stopObj = list[stop.idx] || list[0] || { name: '', short: '' };
+      const arrivals = window.MBData.getStopArrivals(ds, stop.route, stop.dir, stop.idx, ds.tdTraffic);
+      return { stop, stopObj, destName: list.length ? list[list.length - 1].short : '', arrivals };
     });
 
     const primary = sections[0];
     const stopObj = primary.stopObj;
     const destName = primary.destName;
-    const arrivals = primary.arrivals;
-    const alert = primary.alert;
     const companionSection = sections[1] || null;
     const companionDestName = companionSection ? companionSection.destName : '';
-    const allArrivals = sections.flatMap(s => s.arrivals);
-    const show69 = state.routeFilter === 'all' || state.routeFilter === '69X';
-    const show58 = state.routeFilter === 'all' || state.routeFilter === '58';
-
-    // Scope active bus & clickable track markers to every active boarding stop's arrivals
-    const selectableIds = new Set(allArrivals.map(a => a.bus.id));
-    const activeArr = allArrivals.find(a => a.bus.id === state.selectedBusId) || allArrivals[0] || null;
-    const activeBusId = activeArr ? activeArr.bus.id : null;
-    const firstArr = allArrivals[0] || null;
-
     const boarding58 = activeStops.find(s => s.route === '58') || null;
     const boarding69 = activeStops.find(s => s.route === '69X') || null;
-    const canFlip = window.MBApp.canFlipDirection(sel);
+    const canFlip = !!(window.MBApp && typeof window.MBApp.canFlipDirection === 'function' && window.MBApp.canFlipDirection(sel));
+
+    const cards = {
+      '69X': buildCardData(ds, '69X', boarding69),
+      '58': buildCardData(ds, '58', boarding58)
+    };
+    const allItems = [...cards['69X'].items, ...cards['58'].items];
+    const wantedId = state.selectedBusId || state.expandedBusId || null;
+    const selectedItem = allItems.find(it => it.bus.id === wantedId) || allItems[0] || null;
+    const activeBusId = selectedItem ? selectedItem.bus.id : null;
+
+    const show69 = state.routeFilter === 'all' || state.routeFilter === '69X';
+    const show58 = state.routeFilter === 'all' || state.routeFilter === '58';
+    const singleCol = isMobile || state.routeFilter !== 'all';
+
     const summaryRouteText = companionSection
       ? `${esc(sel.route)} → ${esc(destName)} · ${esc(companion.route)} → ${esc(companionDestName)}`
       : `${esc(sel.route)} → ${esc(destName)}`;
+    const nextParts = sections.map(sec => {
+      const first = sec.arrivals[0];
+      return `${esc(sec.stop.route)} <strong>${first ? esc(first.etaLabel) : 'No live GPS'}</strong>`;
+    });
     const summaryNextHtml = companionSection
-      ? `Next: ${sections.map(sec => `${esc(sec.stop.route)} <strong>${sec.arrivals[0] ? esc(sec.arrivals[0].etaLabel) : 'No live GPS'}</strong>`).join(' · ')}`
-      : `Next bus: <strong>${firstArr ? esc(firstArr.etaLabel) : 'No live GPS'}</strong>${firstArr ? ' · ' + esc(firstArr.confLabel) : ''}`;
-
-    const renderArrRows = (list) => list.length ? list.map(a => `
-      <div class="rt-arr-row ${a.bus.id === activeBusId ? 'selected' : ''}" role="button" tabindex="0" data-act="selectBus" data-id="${esc(a.bus.id)}">
-        <div class="rt-arr-main">
-          <div class="rt-arr-eta ${esc(a.conf)}">${esc(a.etaLabel)}</div>
-          <div class="rt-arr-where">${esc(a.where)}</div>
-          <div class="rt-arr-sub">${a.role === 'direct' ? 'On your side' : 'Turning around first'}</div>
-        </div>
-        ${window.MBApp.confBadgeHtml(a.conf, a.confLabel)}
-      </div>
-    `).join('') : `<div class="rt-empty-arr">No incoming GPS buses currently tracked for this stop.</div>`;
-
-    const sideScheduleHtml = companionSection
-      ? sections.map(sec => `
-          <section class="rt-route-sec">
-            <div class="rt-route-sec-head">
-              <span class="route-pill ${sec.stop.route === '69X' ? 'r69x' : 'r58'}">${esc(sec.stop.route)}</span>
-              <span>To ${esc(sec.destName)}</span>
-            </div>
-            ${window.MBApp.alertBoxHtml(sec.alert)}
-            <div class="rt-arr-list">${renderArrRows(sec.arrivals)}</div>
-          </section>
-        `).join('')
-      : `
-          ${window.MBApp.alertBoxHtml(alert)}
-          <div class="rt-arr-list">${renderArrRows(arrivals)}</div>
-          ${state.routeFilter === 'all' ? `<div class="rt-only-note">Only ${esc(sel.route)} stops here — pick a shared Cyberport, Bel-Air, Tin Wan, or Aberdeen stop to see both routes.</div>` : ''}
-        `;
+      ? `Next: ${nextParts.join(' · ')}`
+      : `Next bus: <strong>${primary.arrivals[0] ? esc(primary.arrivals[0].etaLabel) : 'No live GPS'}</strong>`;
 
     return `
       <div class="rt-wrap">
         <div class="rt-container">
           <div class="rt-header">
-            <div>
-              <h1 class="rt-title">Full Route · Visual Bus Timeline</h1>
-              <p class="rt-sub">Spot bus bunching, empty gaps, and slow traffic across the whole route — tap any stop to check arrivals from there.</p>
+            <div class="rt-head-left">
+              <h1 class="rt-title">${esc(stopObj.name)}</h1>
+              <div class="rt-sub"><span class="rt-fresh">${esc(ds.polledAt || '')}</span> · Tap any stop or bus pill to inspect · zero horizontal scroll</div>
             </div>
             <div class="rt-controls">
               <div class="rt-filter-pills">
-                <button type="button" class="${state.routeFilter==='all'?'active':''}" data-act="routeFilter" data-val="all">Both</button>
-                <button type="button" class="${state.routeFilter==='69X'?'a69':''}" data-act="routeFilter" data-val="69X">69X</button>
-                <button type="button" class="${state.routeFilter==='58'?'a58':''}" data-act="routeFilter" data-val="58">58</button>
+                <button type="button" class="${state.routeFilter === 'all' ? 'active' : ''}" data-act="routeFilter" data-val="all">Both</button>
+                <button type="button" class="${state.routeFilter === '69X' ? 'a69' : ''}" data-act="routeFilter" data-val="69X">69X</button>
+                <button type="button" class="${state.routeFilter === '58' ? 'a58' : ''}" data-act="routeFilter" data-val="58">58</button>
               </div>
               <select class="rt-stop-select" data-change="stopPicker" aria-label="Choose boarding stop">
                 ${renderStopOptions(sel)}
               </select>
+              ${canFlip ? `<button type="button" class="rt-flip-btn" data-act="flipDir" title="Switch to opposite direction">⇄ Flip dir</button>` : ''}
             </div>
           </div>
 
-          <div class="rt-mob-summary">
-            <div class="rt-mob-sum-left">
-              <div class="rt-mob-sum-stop">★ ${esc(stopObj.name)} (${summaryRouteText})</div>
-              <div class="rt-mob-sum-next">${summaryNextHtml}</div>
+          <div class="rt-board-strip">
+            <div class="rt-board-left">
+              <span class="rt-board-kicker">Boarding from</span>
+              <span class="rt-board-stop">${esc(stopObj.name)}</span>
+              <span class="rt-board-dir">${summaryRouteText}</span>
             </div>
-            ${canFlip ? `<button type="button" class="rt-flip-btn" data-act="flipDir">⇄ Flip dir</button>` : ''}
+            <div class="rt-board-next">${summaryNextHtml}</div>
           </div>
 
-          <div class="rt-main-grid">
-            <div class="rt-tracks-col">
-              ${show58 ? renderRouteCard(ds, state, '58', 'Aberdeen ↔ Kennedy Town', activeBusId, selectableIds, boarding58) : ''}
-              ${show69 ? renderRouteCard(ds, state, '69X', 'Cyberport ↔ Causeway Bay', activeBusId, selectableIds, boarding69) : ''}
+          <div class="tl-grid${singleCol ? ' single' : ''}">
+            ${show69 ? renderRouteCard(cards['69X'], ds, state, boarding69, activeBusId, isMobile) : ''}
+            ${show58 ? renderRouteCard(cards['58'], ds, state, boarding58, activeBusId, isMobile) : ''}
+          </div>
 
-              <div class="rt-legend-bar">
-                <span class="rt-leg-item"><span class="rt-leg-dot" style="background:#059669"></span>69X Direct</span>
-                <span class="rt-leg-item"><span class="rt-leg-dot" style="background:#0284c7"></span>58 Direct</span>
-                <span class="rt-leg-item"><span class="rt-leg-dot" style="background:#d97706"></span>Turning around ↺</span>
-                <span class="rt-leg-item"><span class="rt-leg-dot" style="background:#ea580c"></span>Bunched / Slow</span>
-                <span class="rt-leg-item"><span class="rt-leg-dot" style="background:#6d28d9"></span>Selected Stop</span>
-              </div>
-            </div>
+          <div class="tl-legend">
+            <span class="tl-leg"><span class="leg-dot" style="background:#047857"></span>69X on your side</span>
+            <span class="tl-leg"><span class="leg-dot" style="background:#0369a1"></span>58 on your side</span>
+            <span class="tl-leg"><span class="leg-dot" style="background:#d97706"></span>Returning (turns around)</span>
+            <span class="tl-leg"><span class="leg-dot" style="background:#dc2626"></span>Traffic delay / jam</span>
+            <span class="tl-leg"><span class="leg-dot" style="background:#64748b"></span>Full loop ↻</span>
+            <span class="tl-leg"><span class="leg-dot" style="background:#6d28d9"></span>Selected stop · You</span>
+            <span class="tl-leg"><span class="leg-bar" style="background:#d97706"></span>TD slow</span>
+            <span class="tl-leg"><span class="leg-bar" style="background:#dc2626"></span>TD jam</span>
+          </div>
 
-            <aside class="rt-side-card">
-              <div class="rt-stop-banner">
-                <div>
-                  <div class="rt-stop-kicker">Boarding From</div>
-                  <div class="rt-stop-title">${esc(stopObj.name)}</div>
-                  <div class="rt-stop-dir">${companionSection
-                    ? `${esc(sel.route)} → ${esc(destName)} · ${esc(companion.route)} → ${esc(companionDestName)}`
-                    : `Route <strong>${esc(sel.route)}</strong> · Heading to ${esc(destName)}`}</div>
+          ${selectedItem ? `
+            <div class="rt-detail">
+              <div class="rt-detail-head">
+                <div class="rt-detail-main">
+                  <div class="rt-detail-kicker">Selected bus</div>
+                  <div class="rt-detail-title">
+                    <span class="route-pill ${selectedItem.bus.route === '69X' ? 'r69x' : 'r58'}">${esc(selectedItem.bus.route)}</span>
+                    <strong class="rt-detail-eta">${esc(selectedItem.etaLabel)}</strong>
+                    <span class="rt-detail-where">${esc(selectedItem.where)}</span>
+                  </div>
+                  <div class="rt-detail-sub">${esc(roleCopy(selectedItem.role))}${selectedItem.delayTag ? ` · ${esc(selectedItem.delayTag)}` : ''}</div>
                 </div>
-                ${canFlip ? `<button type="button" class="rt-flip-btn" data-act="flipDir" title="Switch to opposite direction">⇄ Flip dir</button>` : ''}
+                <button type="button" class="optin-btn" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
               </div>
-
-              ${sideScheduleHtml}
-
-              ${activeArr ? `
-                <div class="rt-raw-wrap">
-                  <button type="button" class="optin-btn" data-act="toggleRaw">${state.showRaw ? '▾ Hide GPS stop data' : '▸ See GPS stop data'}</button>
-                  ${state.showRaw ? `
-                    <div class="raw-drawer">
-                      <div class="rt-raw-hdr">${esc(activeArr.bus.route)} · ${esc(activeArr.etaLabel)} (${esc(activeArr.where)})</div>
-                      ${esc(activeArr.bus.raw)}
-                    </div>
-                  ` : ''}
-                </div>
-              ` : ''}
-            </aside>
-          </div>
+              ${state.showRaw ? `
+                <div class="raw-drawer">
+                  <div class="rt-raw-hdr">${esc(selectedItem.bus.route)} · ${esc(selectedItem.etaLabel)} (${esc(selectedItem.where)})</div>
+                  ${esc(selectedItem.bus.raw || '')}
+                </div>` : ''}
+            </div>
+          ` : ''}
         </div>
-      </div>
-    `;
+      </div>`;
   }
 
   return { render };
