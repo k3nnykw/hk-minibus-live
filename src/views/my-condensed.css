@@ -79,8 +79,8 @@
   color: #ffffff;
   line-height: 1.15;
 }
-.mc-card .r-code.r69x { background: #059669; }
-.mc-card .r-code.r58  { background: #0284c7; }
+.mc-card .r-code.r69x { background: var(--c-69x, #047857); }
+.mc-card .r-code.r58  { background: var(--c-58, #0369a1); }
 .mc-dest {
   font-size: 15.5px;
   font-weight: 700;
@@ -271,7 +271,7 @@ button.mc-hero { cursor: pointer; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.mc-td.ok   { color: #059669; }
+.mc-td.ok   { color: #047857; }
 .mc-td.warn { color: #92400e; font-weight: 700; }
 .mc-td.jam  { color: #b91c1c; font-weight: 700; }
 

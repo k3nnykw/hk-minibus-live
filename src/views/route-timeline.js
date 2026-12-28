@@ -52,22 +52,9 @@ window.MBViewRouteTimeline = (() => {
   }
 
   function getBayMemory(ds, route, forDir) {
-    const mem = ds && ds.terminusMemory;
-    if (!mem || typeof mem !== 'object') return null;
-    let entry = mem[`${route}_${forDir}`];
-    if (!entry) {
-      for (const k in mem) {
-        const v = mem[k];
-        if (v && v.route === route && v.forDir === forDir) { entry = v; break; }
-      }
-    }
-    if (!entry) return null;
-    let agoMin = null;
-    if (Number.isFinite(Number(entry.agoMin))) agoMin = Number(entry.agoMin);
-    else if (Number.isFinite(entry.arrivedMs) && Number.isFinite(ds.polledMs)) {
-      agoMin = Math.max(0, Math.round((ds.polledMs - entry.arrivedMs) / 60000));
-    }
-    return { place: entry.place || '', agoMin };
+    return window.MBData && typeof window.MBData.getTerminusBay === 'function'
+      ? window.MBData.getTerminusBay(ds, route, forDir, ds && ds.polledMs)
+      : null;
   }
 
   function bayText(mem) {
@@ -217,13 +204,27 @@ window.MBViewRouteTimeline = (() => {
     const arrow = invert ? '↑' : '↓';
     const pillLabel = (it) => it.role === 'loop' ? `${it.shortEta} ↻` : `${it.shortEta} ${arrow}`;
 
-    // Bus dots NEVER touch stop circles or the selected-stop ring
-    const placed = laneItems.map(it => ({
-      it,
-      lbl: pillLabel(it),
-      p: pctOf(displayPos(Number(it.bus.pos) || 0, n), n, invert)
-    }));
+    // Bus dots NEVER touch stop circles or the selected-stop ring; separate bunched pills vertically
+    const placed = laneItems.map(it => {
+      const p = pctOf(displayPos(Number(it.bus.pos) || 0, n), n, invert);
+      return { it, lbl: pillLabel(it), p, pillP: p };
+    });
     placed.forEach(x => { x.widthPx = Math.ceil(x.lbl.length * 7.2 + 24); });
+    const byY = [...placed].sort((a, b) => a.p - b.p);
+    const minPillGap = stackedMobile ? 6.0 : 6.2;
+    for (let i = 1; i < byY.length; i++) {
+      if (byY[i].pillP - byY[i - 1].pillP < minPillGap) {
+        byY[i].pillP = byY[i - 1].pillP + minPillGap;
+      }
+    }
+    if (byY.length && byY[byY.length - 1].pillP > 97) {
+      byY[byY.length - 1].pillP = 97;
+      for (let i = byY.length - 2; i >= 0; i--) {
+        if (byY[i + 1].pillP - byY[i].pillP < minPillGap) {
+          byY[i].pillP = Math.max(3, byY[i + 1].pillP - minPillGap);
+        }
+      }
+    }
 
     let zonesHtml = '';
     for (const z of card.zones) {
@@ -239,14 +240,14 @@ window.MBViewRouteTimeline = (() => {
       const inCandidates = [lo + h * 0.14, lo + h * 0.86, lo + h * 0.5];
       let bestP = inCandidates[0], bestClear = -1;
       for (const c of inCandidates) {
-        const minGap = placed.length ? Math.min(...placed.map(b => Math.abs(b.p - c))) : 99;
+        const minGap = placed.length ? Math.min(...placed.map(b => Math.abs(b.pillP - c))) : 99;
         if (minGap > bestClear) { bestClear = minGap; bestP = c; }
       }
       const minNeeded = stackedMobile ? 7.0 : 5.2;
       let posStyle = `top:${bestP.toFixed(2)}%`;
       if (bestClear < minNeeded) {
         const mid = (lo + hi) / 2;
-        const nearby = placed.filter(b => Math.abs(b.p - mid) < minNeeded + 3);
+        const nearby = placed.filter(b => Math.abs(b.pillP - mid) < minNeeded + 3);
         const rightPx = (nearby.length ? Math.max(...nearby.map(b => b.widthPx)) : 60) + 10;
         posStyle = `top:${mid.toFixed(2)}%;right:${rightPx}px`;
       }
@@ -270,14 +271,15 @@ window.MBViewRouteTimeline = (() => {
 
     const busesHtml = placed.map(x => {
       const v = busVisual(route, x.it);
-      const topStr = x.p.toFixed(2) + '%';
+      const dotTop = x.p.toFixed(2) + '%';
+      const pillTop = x.pillP.toFixed(2) + '%';
       const selCls = x.it.bus.id === activeBusId ? ' selected' : '';
       const bg = String((v && v.bgStyle) || '').trim();
-      const bgStyleAttr = bg ? (bg.startsWith('style=') ? ' ' + bg : ' ' + bg) : '';
+      const bgStyleAttr = bg ? ' ' + bg : '';
       return `
-        <span class="vbus-line" style="top:${topStr}"></span>
-        <div class="vbus" style="top:${topStr}">
-          <span class="vbus-dot" style="background:${esc((v && v.dotColor) || '#64748b')}"></span>
+        <span class="vbus-line" style="top:${pillTop}"></span>
+        <span class="vbus-dot" style="top:${dotTop};background:${esc((v && v.dotColor) || '#64748b')}"></span>
+        <div class="vbus" style="top:${pillTop}">
           <button type="button" class="vbus-pill ${esc((v && v.cls) || 'loop')}${selCls}"${bgStyleAttr} data-act="selectBus" data-id="${esc(x.it.bus.id)}" title="${esc(x.it.bus.route)} · ${esc(x.it.where || '')}">${esc(x.lbl)}</button>
         </div>`;
     }).join('');

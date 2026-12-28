@@ -47,21 +47,9 @@ window.MBViewMyExpanded = (() => {
   }
 
   function getTerritoryBay(dataset, route) {
-    const nowMs = Number.isFinite(Number(dataset.polledMs)) ? Number(dataset.polledMs) : Date.now();
-    let bay = null;
-    if (window.MBData && typeof window.MBData.getTerminusBay === 'function') {
-      try { bay = window.MBData.getTerminusBay(dataset, route, 'out', nowMs); } catch (_) { bay = null; }
-    }
-    if (!bay && dataset.terminusMemory && typeof dataset.terminusMemory === 'object') {
-      bay = dataset.terminusMemory[`${route}_out`] || null;
-    }
-    if (!bay || !bay.place) return null;
-    let agoMin = (bay.agoMin != null && Number.isFinite(Number(bay.agoMin))) ? Number(bay.agoMin) : null;
-    if (agoMin == null && Number.isFinite(Number(bay.arrivedMs))) {
-      agoMin = Math.max(0, Math.round((nowMs - Number(bay.arrivedMs)) / 60000));
-    }
-    if (agoMin == null || agoMin > 12) return null;
-    return { place: String(bay.place), agoMin: Math.max(0, Math.round(agoMin)) };
+    return window.MBData && typeof window.MBData.getTerminusBay === 'function'
+      ? window.MBData.getTerminusBay(dataset, route, 'out', dataset && dataset.polledMs)
+      : null;
   }
 
   function tdCorridorFor(dataset, route) {

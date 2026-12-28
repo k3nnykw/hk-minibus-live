@@ -135,44 +135,10 @@ window.MBViewRouteMap = (() => {
     return lbl.replace(/\s*min\b/i, 'm');
   }
 
-  function normalizeBay(e, ds) {
-    if (!e) return null;
-    const place = String(e.place || e.placeName || '').trim();
-    if (!place) return null;
-    const base = ds && Number.isFinite(Number(ds.polledMs)) ? Number(ds.polledMs) : Date.now();
-    const arrived = Number(e.arrivedMs);
-    const agoMin = Number.isFinite(arrived)
-      ? Math.max(0, Math.round((base - arrived) / 60000))
-      : Math.max(0, Math.round(Number(e.agoMin) || 0));
-    const placeShort = e.placeShort || place.replace(/\s+Terminus$/i, '');
-    let lat = Number(e.lat);
-    let lon = Number(e.lon != null ? e.lon : e.lng);
-    if (Array.isArray(e.ll)) { lat = Number(e.ll[0]); lon = Number(e.ll[1]); }
-    const validLL = Number.isFinite(lat) && Number.isFinite(lon);
-    return { place, placeShort, agoMin, lat, lon, validLL };
-  }
-
   function resolveTerminusBay(ds, route, dir) {
-    if (!ds) return null;
-    if (window.MBData && typeof window.MBData.getTerminusBay === 'function') {
-      try {
-        const b = window.MBData.getTerminusBay(ds, route, dir);
-        if (b) { const n = normalizeBay(b, ds); if (n) return n; }
-      } catch (_) { /* fall through to raw memory */ }
-    }
-    const mem = ds.terminusMemory;
-    if (!mem || typeof mem !== 'object') return null;
-    const direct = mem[`${route}_${dir}`];
-    if (direct) { const n = normalizeBay(direct, ds); if (n) return n; }
-    for (const k of Object.keys(mem)) {
-      const e = mem[k];
-      if (!e) continue;
-      if (e.route === route && (e.forDir || e.dir) === dir) {
-        const n = normalizeBay(e, ds);
-        if (n) return n;
-      }
-    }
-    return null;
+    return window.MBData && typeof window.MBData.getTerminusBay === 'function'
+      ? window.MBData.getTerminusBay(ds, route, dir, ds && ds.polledMs)
+      : null;
   }
 
   function getTdCorridor(ds, route) {
@@ -225,7 +191,7 @@ window.MBViewRouteMap = (() => {
       left: panelRight,
       right: size.x - 8,
       top: 12,
-      bottom: compact ? size.y - 280 : size.y - 46
+      bottom: compact ? size.y - 268 : size.y - 46
     };
     const lblEl = document.querySelector('.mb-sel-stop-lbl');
     const lblW = (lblEl && lblEl.offsetWidth) ? lblEl.offsetWidth : 116;
@@ -233,6 +199,22 @@ window.MBViewRouteMap = (() => {
       { id: '__home_lbl', x: homePt.x - 10 - lblW / 2, y: homePt.y, w: lblW + 12, h: 26 },
       { id: '__home_dot', x: homePt.x, y: homePt.y, w: 24, h: 24 }
     ];
+    // Exclude floating map chrome (route filter, provider bar, legend, zoom) only where they actually sit
+    const mapRect = document.getElementById('mbLeafletMap')?.getBoundingClientRect();
+    if (mapRect && mapRect.width > 0) {
+      document.querySelectorAll('.rm-top-left, .rm-top-right, .rm-legend, .rm-zoom-stack').forEach((el, idx) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          placed.push({
+            id: '__ctrl_' + idx,
+            x: (r.left - mapRect.left) + r.width / 2,
+            y: (r.top - mapRect.top) + r.height / 2,
+            w: r.width + 10,
+            h: r.height + 10
+          });
+        }
+      });
+    }
     const allAnchorBoxes = [];
     for (const item of items) {
       let p;
@@ -1003,9 +985,6 @@ window.MBViewRouteMap = (() => {
     L.marker([selStop.lat, selStop.lon], { icon: selIcon, zIndexOffset: 1100, interactive: false }).addTo(mapInst);
 
     // Live GPS bus markers: serving ETA/loop pins with marker-local SVG leaders, non-serving dots below
-    const arrivals = activeStops.flatMap(st => window.MBData.getStopArrivals(ds, st.route, st.dir, st.idx));
-    const activeArr = arrivals.find(a => a.bus.id === state.selectedBusId) || arrivals[0] || null;
-    const activeBusId = activeArr ? activeArr.bus.id : null;
     const pinItems = [];
     const registerPin = (ll, color, cls, bgStyle, label, prio, onClick) => {
       const idx = pinItems.length;
@@ -1273,9 +1252,6 @@ window.MBViewRouteMap = (() => {
     });
 
     // Live GPS buses: serving ETA/loop pins with marker-local SVG leaders, non-serving dots below
-    const arrivals = activeStops.flatMap(st => window.MBData.getStopArrivals(ds, st.route, st.dir, st.idx));
-    const activeArr = arrivals.find(a => a.bus.id === state.selectedBusId) || arrivals[0] || null;
-    const activeBusId = activeArr ? activeArr.bus.id : null;
     const pinItems = [];
     const registerPin = (ll, color, cls, bgStyle, label, prio, onClick) => {
       const idx = pinItems.length;
@@ -1377,7 +1353,7 @@ window.MBViewRouteMap = (() => {
       gmLoadFailed = true;
       const reason = err && err.message ? err.message : 'network error';
       gmErrorMessage = `Could not load Google Maps (${reason}). Showing Light Streets (free Esri map) instead.`;
-      persistProvider('esri', true);
+      patchState({ mapProvider: 'esri', showGmapsModal: false });
     });
   }
 

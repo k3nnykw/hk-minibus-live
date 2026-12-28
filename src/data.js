@@ -757,7 +757,7 @@ window.MBData = (() => {
       };
       const rankLv = { ok: 0, warn: 1, jam: 2 };
       if (rankLv[d2.level] > rankLv[d1.level]) { tdDelay.level = d2.level; tdDelay.label = d2.label || d1.label; }
-      else if (rankLv[d1.level] >= rankLv[d2.level]) { tdDelay.level = d1.level; tdDelay.label = d1.label || d2.label; }
+      else if (rankLv[d1.level] > rankLv[d2.level]) { tdDelay.level = d1.level; tdDelay.label = d1.label || d2.label; }
       const hasDelay = tdDelay.level === 'warn' || tdDelay.level === 'jam';
       const delayLevel = hasDelay ? tdDelay.level : null;
       const delayTag = hasDelay
@@ -844,6 +844,15 @@ window.MBData = (() => {
           ...extras
         };
       }
+      if (loop.length > 0) {
+        return {
+          kind: 'warn',
+          title: `All active buses have passed your stop`,
+          body: `Next confirmed GPS bus estimates ${loop[0].etaLabel} after completing the full loop.`,
+          shortBody: `Next confirmed bus is completing the full loop (${loop[0].etaLabel}).`,
+          ...extras
+        };
+      }
       return {
         kind: 'warn',
         title: `No live GPS buses currently detected`,
@@ -900,7 +909,7 @@ window.MBData = (() => {
     };
   }
 
-  // Track observed minibus bay arrivals at termini across swaps (12-min expiry)
+  // Track observed minibus bay arrivals at termini across sweeps (12-min expiry)
   function updateTerminusMemory(prevMemory, prevDataset, currDataset, nowMs) {
     const now = Number.isFinite(nowMs) ? nowMs : Date.now();
     const TTL_MS = 12 * 60000;
@@ -914,49 +923,66 @@ window.MBData = (() => {
     for (const k of Object.keys(prev)) {
       const e = prev[k];
       if (!e || !Number.isFinite(e.arrivedMs)) continue;
-      if (now - e.arrivedMs > TTL_MS) continue;
+      if (now - e.arrivedMs > TTL_MS || e.arrivedMs > now + 60000) continue;
       const departing = currBuses.some(b => b && b.route === e.route && b.dir === e.forDir &&
         Number.isFinite(Number(b.pos)) && Number(b.pos) <= 2.2);
       if (departing) continue;
       out[k] = e;
     }
 
-    // Record incoming bus that vanished near the terminus into the bay
-    const currIds = new Set(currBuses.map(b => b && b.id).filter(Boolean));
-    for (const pb of prevBuses) {
-      if (!pb || !pb.route || !pb.dir) continue;
-      if (curBusesHasSame(currBuses, pb)) continue;
-      if (!currIds.has(pb.id) && currBuses.some(b => b && b.route === pb.route && b.dir === pb.dir && Math.abs(Number(b.pos) - Number(pb.pos)) < 0.4)) continue;
-      const bKey = laneKey(pb.route, pb.dir);
-      const bStops = STOPS[bKey];
-      if (!bStops) continue;
+    // Only infer new bay arrivals from a consecutive recent sweep (<= 180s gap)
+    if (!prevDataset || !Number.isFinite(prevDataset.polledMs)) return out;
+    const gapMs = now - prevDataset.polledMs;
+    if (gapMs < 0 || gapMs > 180000) return out;
+
+    // Positional-rank bus IDs renumber when the leading bus disappears, so compare terminal-zone counts per lane
+    for (const lane of LANES) {
+      const bStops = STOPS[laneKey(lane.route, lane.dir)];
+      if (!bStops || bStops.length < 2) continue;
       const lastIdx = bStops.length - 1;
-      const pos = Number(pb.pos);
-      if (!Number.isFinite(pos) || pos < lastIdx - 1.2) continue;
-      const forDir = pb.dir === 'out' ? 'in' : 'out';
-      const mk = `${pb.route}_${forDir}`;
+      const zoneStart = lastIdx - 1.2;
+      const prevNear = prevBuses.filter(b => b && b.route === lane.route && b.dir === lane.dir &&
+        Number.isFinite(Number(b.pos)) && Number(b.pos) >= zoneStart).length;
+      if (!prevNear) continue;
+      const currNear = currBuses.filter(b => b && b.route === lane.route && b.dir === lane.dir &&
+        Number.isFinite(Number(b.pos)) && Number(b.pos) >= zoneStart - 0.35).length;
+      if (currNear >= prevNear) continue;
+      const forDir = lane.dir === 'out' ? 'in' : 'out';
+      const mk = `${lane.route}_${forDir}`;
       if (out[mk]) continue;
+      const departing = currBuses.some(b => b && b.route === lane.route && b.dir === forDir &&
+        Number.isFinite(Number(b.pos)) && Number(b.pos) <= 2.2);
+      if (departing) continue;
       const lastStop = bStops[lastIdx];
       out[mk] = {
-        route: pb.route, forDir, place: lastStop.name,
+        route: lane.route, forDir, place: lastStop.name,
         lat: lastStop.lat, lon: lastStop.lon, arrivedMs: now
       };
     }
     return out;
-
-    function curBusesHasSame(list, pb) {
-      return list.some(b => b && b.id === pb.id && b.route === pb.route && b.dir === pb.dir);
-    }
   }
 
   function getTerminusBay(dataset, route, forDir, nowMs) {
     const mem = dataset && dataset.terminusMemory;
-    if (!mem) return null;
+    if (!mem || typeof mem !== 'object') return null;
     const e = mem[`${route}_${forDir}`];
-    if (!e || !Number.isFinite(e.arrivedMs)) return null;
-    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
-    if (now - e.arrivedMs > 12 * 60000) return null;
-    return e;
+    if (!e || !e.place || !Number.isFinite(Number(e.arrivedMs))) return null;
+    const dsPolled = dataset && Number.isFinite(Number(dataset.polledMs)) ? Number(dataset.polledMs) : NaN;
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : (Number.isFinite(dsPolled) ? dsPolled : Date.now());
+    const arrivedMs = Number(e.arrivedMs);
+    if (now - arrivedMs > 12 * 60000 || arrivedMs > now + 60000) return null;
+    const place = String(e.place);
+    const lat = Number(e.lat), lon = Number(e.lon);
+    return {
+      route: e.route || route,
+      forDir: e.forDir || forDir,
+      place,
+      placeShort: place.replace(/\s+Terminus$/i, ''),
+      lat, lon,
+      validLL: Number.isFinite(lat) && Number.isFinite(lon),
+      arrivedMs,
+      agoMin: Math.max(0, Math.round((now - arrivedMs) / 60000))
+    };
   }
 
   // Find closest stop on the opposite direction of the same route

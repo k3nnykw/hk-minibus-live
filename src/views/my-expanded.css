@@ -110,22 +110,14 @@
   gap: 10px;
   min-width: 0;
 }
-.r-code {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.me-sheet .r-code {
   font-size: 13px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
   min-width: 38px;
   padding: 3px 8px;
   border-radius: 6px;
-  color: #ffffff;
   line-height: 1.15;
   flex-shrink: 0;
 }
-.r-code.r69x { background: #047857; }
-.r-code.r58  { background: #0369a1; }
 .me-dest {
   font-size: 17px;
   font-weight: 750;
@@ -167,9 +159,11 @@
   align-items: center;
   gap: 7px;
 }
-.sheet-callout {
+.me-sheet .sheet-callout {
   padding: 10px 20px;
+  border: none;
   border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -179,12 +173,12 @@
   font-weight: 600;
   line-height: 1.38;
 }
-.sheet-callout.warn {
+.me-sheet .sheet-callout.warn {
   background: #fffbeb;
   color: #92400e;
   border-bottom-color: #fde68a;
 }
-.sheet-callout.jam {
+.me-sheet .sheet-callout.jam {
   background: #fef2f2;
   color: #b91c1c;
   border-bottom-color: #fecaca;
@@ -386,6 +380,7 @@
 }
 .me-sheet .sig.high { color: #047857; }
 .me-sheet .sig.med  { color: #b45309; }
+.me-sheet .sig.low  { color: #b45309; }
 .me-sheet .sig.term { color: #4338ca; }
 .me-sheet .sig-bars {
   display: inline-flex;
@@ -405,6 +400,7 @@
 .me-sheet .sig.high .sig-bars i { background: #047857; }
 .me-sheet .sig.med .sig-bars i:nth-child(1),
 .me-sheet .sig.med .sig-bars i:nth-child(2) { background: #b45309; }
+.me-sheet .sig.low .sig-bars i:nth-child(1) { background: #b45309; }
 .me-sheet .sig-pill {
   display: inline-flex;
   align-items: center;
@@ -417,6 +413,7 @@
 }
 .me-sheet .sig-pill.high { background: #ecfdf5; color: #047857; }
 .me-sheet .sig-pill.med  { background: #fffbeb; color: #b45309; }
+.me-sheet .sig-pill.low  { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
 .me-sheet .sig-pill.term { background: #ffffff; color: #4338ca; border: 1px solid #c7d2fe; }
 .me-sheet .delay-tag {
   display: inline-flex;

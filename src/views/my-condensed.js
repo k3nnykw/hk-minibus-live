@@ -25,20 +25,9 @@ window.MBViewMyCondensed = (() => {
   }
 
   function bayFor(ds, route) {
-    if (window.MBData && typeof window.MBData.getTerminusBay === 'function') {
-      const b = window.MBData.getTerminusBay(ds, route, 'out');
-      if (b) return b;
-    }
-    const mem = ds && ds.terminusMemory;
-    return (mem && mem[route + '_out']) || null;
-  }
-
-  function bayAgoMin(ds, bay) {
-    if (bay && Number.isFinite(Number(bay.agoMin))) return Math.max(0, Math.round(Number(bay.agoMin)));
-    const polled = Number(ds && ds.polledMs);
-    const arrived = Number(bay && bay.arrivedMs);
-    if (Number.isFinite(polled) && Number.isFinite(arrived)) return Math.max(0, Math.round((polled - arrived) / 60000));
-    return 0;
+    return window.MBData && typeof window.MBData.getTerminusBay === 'function'
+      ? window.MBData.getTerminusBay(ds, route, 'out', ds && ds.polledMs)
+      : null;
   }
 
   function tdCorridorFor(ds, route) {
@@ -110,7 +99,7 @@ window.MBViewMyCondensed = (() => {
         ` : `<div class="mc-empty">No live GPS bus tracked right now.</div>`}
 
         ${bay && bay.place ? `
-          <div class="mc-term">Observed at ${esc(bay.place)} ~${bayAgoMin(dataset, bay)} min ago — may depart soon</div>
+          <div class="mc-term">Observed at ${esc(bay.place)} ~${bay.agoMin} min ago — may depart soon</div>
         ` : ''}
 
         ${alert && (alert.kind === 'warn' || alert.kind === 'jam') ? `

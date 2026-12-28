@@ -495,8 +495,26 @@ window.MBApp = (() => {
 
   function updateStale() {
     const ds = state.dataset;
-    const stale = !state.isDemo && !!(ds && Number.isFinite(ds.polledMs) && (Date.now() - ds.polledMs) >= STALE_MS);
-    const changed = stale !== state.stale;
+    const now = Date.now();
+    const stale = !state.isDemo && !!(ds && Number.isFinite(ds.polledMs) && (now - ds.polledMs) >= STALE_MS);
+    let memChanged = false;
+    if (!state.isDemo && ds && ds.terminusMemory && typeof ds.terminusMemory === 'object') {
+      const pruned = {};
+      for (const k of Object.keys(ds.terminusMemory)) {
+        const e = ds.terminusMemory[k];
+        if (e && Number.isFinite(Number(e.arrivedMs)) && (now - Number(e.arrivedMs)) <= TERMINUS_TTL_MS && Number(e.arrivedMs) <= now + 60000) {
+          pruned[k] = e;
+        } else {
+          memChanged = true;
+        }
+      }
+      if (memChanged) {
+        terminusMemory = pruned;
+        ds.terminusMemory = pruned;
+        saveTerminusMemory(pruned);
+      }
+    }
+    const changed = stale !== state.stale || memChanged;
     state.stale = stale;
     if (ds) ds.isStale = stale;
     const root = document.documentElement;

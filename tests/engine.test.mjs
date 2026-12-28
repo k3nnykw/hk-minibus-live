@@ -712,4 +712,46 @@ test('updateTerminusMemory records bay arrival, clears on departure, and expires
   // Expiry: after >12 minutes without departure, entry auto-expires
   const memExpired = MB.updateTerminusMemory(mem1, currArrived, { polledMs: t0 + 13 * 60000, buses: [] }, t0 + 13 * 60000);
   assert.equal(memExpired['69X_out'], undefined, 'Bay memory must expire after 12 minutes');
+
+  // Multi-bus lane renumbering: leading 69X-in-1 vanishes into bay while trailing 69X-in-2 renumbers to 69X-in-1
+  const prevTwo = {
+    polledMs: t0,
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 6.6, firstDiff: 1 },
+      { id: '69X-in-2', route: '69X', dir: 'in', pos: 2.0, firstDiff: 3 }
+    ]
+  };
+  const currOne = {
+    polledMs: t0 + 30000,
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 2.4, firstDiff: 2 }
+    ]
+  };
+  const memMulti = MB.updateTerminusMemory({}, prevTwo, currOne, t0 + 30000);
+  assert.ok(memMulti['69X_out'], 'Multi-bus ID renumbering must still record Cyberport bay arrival');
+
+  // Post-background gap (>180s) must NOT fabricate bay arrival
+  const memAfterBg = MB.updateTerminusMemory({}, prevTwo, { polledMs: t0 + 600000, buses: [] }, t0 + 600000);
+  assert.equal(memAfterBg['69X_out'], undefined, 'Stale >180s sweep gap must not fabricate terminus arrival');
+
+  // getTerminusBay enforces 12-min TTL using ds.polledMs
+  assert.equal(MB.getTerminusBay({ polledMs: t0 + 13 * 60000, terminusMemory: mem1 }, '69X', 'out'), null);
+  const activeBay = MB.getTerminusBay({ polledMs: t0 + 3 * 60000, terminusMemory: mem1 }, '69X', 'out');
+  assert.ok(activeBay && activeBay.agoMin === 3 && activeBay.placeShort === 'Cyberport');
+});
+
+test('getRouteAlert returns loop-specific pure-GPS copy when all active buses are role="loop"', () => {
+  const MB = loadDataModule();
+  const ds = {
+    polledAt: 'Live · 11:30 HKT', isLive: true, slowZones: [],
+    buses: [
+      { id: '69X-out-1', route: '69X', dir: 'out', pos: 11.2, bunched: false, slow: false, stalled: false, where: 'Approaching Causeway Bay', raw: '' },
+      { id: '69X-out-2', route: '69X', dir: 'out', pos: 6.5, bunched: false, slow: false, stalled: false, where: 'Passing Tin Wan', raw: '' }
+    ]
+  };
+  const al = MB.getRouteAlert(ds, '69X', 'out', 3);
+  assert.equal(al.fleetCount, 2);
+  assert.doesNotMatch(al.title, /No live GPS buses/i, 'Must not contradict active loop fleet');
+  assert.match(al.title, /passed your stop/i);
+  assert.match(al.body, /full loop/i);
 });
