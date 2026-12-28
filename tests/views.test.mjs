@@ -212,3 +212,93 @@ test('My Stop views render turnaround-only datasets with pure-GPS alert copy and
     assert.ok(!forbidden.test(html), `${name}: turnaround-only render must not mention timetable claims or schedule guesses`);
   }
 });
+
+test('All 4 views render Full-Loop buses, Bay Memory, TD corridor speeds, and Vertical 47-stop Timeline cleanly', () => {
+  const code = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const store = new Map();
+  const win = {
+    location: { search: '', hash: '', pathname: '/' },
+    history: { replaceState() {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); }
+    },
+    innerWidth: 1280,
+    addEventListener() {}
+  };
+  win.window = win;
+  const ctx = {
+    window: win, console, Date, Math, Number, Array, Object, Set, Map, Promise, JSON,
+    URLSearchParams, decodeURIComponent, encodeURIComponent, parseFloat, parseInt,
+    isFinite, isNaN, String, Boolean, Error, RegExp, setTimeout, clearTimeout
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code('src/data.js'), ctx);
+  vm.runInContext(code('src/app.js'), ctx);
+  vm.runInContext(code('src/views/my-expanded.js'), ctx);
+  vm.runInContext(code('src/views/my-condensed.js'), ctx);
+  vm.runInContext(code('src/views/route-timeline.js'), ctx);
+  vm.runInContext(code('src/views/route-map.js'), ctx);
+
+  const nowMs = Date.parse('2026-12-28T11:19:00+08:00');
+  const td = win.MBData.computeTdTraffic({
+    date: '2026-12-28', time: '11:19:00', avgKmh: 52, validCount: 4,
+    segments: { '1062': 13, '2184': 18 }
+  });
+  const ds = {
+    polledMs: nowMs,
+    polledAt: 'Live · 11:19 HKT',
+    isLive: true,
+    tdTraffic: td,
+    slowZones: td.tdSlowZones,
+    terminusMemory: {
+      '69X_out': { route: '69X', forDir: 'out', place: 'Cyberport Terminus', lat: 22.26191, lon: 114.13015, arrivedMs: nowMs - 180000 }
+    },
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 0.45, bunched: false, slow: false, stalled: false, where: 'Between Causeway Bay & Ocean Ct', raw: '69X In' },
+      { id: '69X-out-1', route: '69X', dir: 'out', pos: 11.7, bunched: false, slow: false, stalled: false, where: 'Approaching Wan Chai', raw: '69X Out' },
+      { id: '58-out-1', route: '58', dir: 'out', pos: 2.35, bunched: false, slow: false, stalled: false, where: 'Climbing Tin Wan', raw: '58 Out' },
+      { id: '58-out-2', route: '58', dir: 'out', pos: 12.6, bunched: false, slow: false, stalled: false, where: 'Approaching Kennedy Town', raw: '58 Out' }
+    ]
+  };
+  const state = {
+    stale: false, isDemo: false, showRaw: false, routeFilter: 'all',
+    selectedStop: { route: '58', dir: 'out', idx: 4 },
+    selectedBusId: '58-out-1', expandedBusId: '58-out-1',
+    mapProvider: 'google', showGmapsModal: false,
+    dataset: ds
+  };
+
+  // 1. Expanded: fleet count, bay memory, full-loop divider, TD speed readout
+  const expHtml = win.MBViewMyExpanded.render(state, false);
+  assert.match(expHtml, /2\s+GPS\s+active/, 'Expanded must show active fleet count');
+  assert.match(expHtml, /At Cyberport\?/, 'Expanded must render observed bay arrival');
+  assert.match(expHtml, /Further back on loop/i, 'Expanded must group full-loop buses cleanly');
+  assert.match(expHtml, /13\s*km\/h/, 'Expanded must surface live TD corridor speed');
+
+  // 2. Condensed: bay memory strip, full-loop behind indicator, TD speed readout
+  const condHtml = win.MBViewMyCondensed.render(state, false);
+  assert.match(condHtml, /Cyberport/i);
+  assert.match(condHtml, /↻/, 'Quick Check must indicate full-loop behind bus');
+  assert.match(condHtml, /13\s*km\/h/, 'Quick Check must surface live TD corridor speed');
+
+  // 3. Vertical Loop Timeline: ALL 47 stops labeled cleanly + mobile top-to-bottom continuity
+  const tlDesk = win.MBViewRouteTimeline.render(state, false);
+  const tlMob = win.MBViewRouteTimeline.render(state, true);
+  for (const key of ['69X_1', '69X_2', '58_1', '58_2']) {
+    for (const s of win.MBData.STOPS[key]) {
+      assert.ok(tlDesk.includes(s.short), `Desktop vertical timeline missing stop label ${key}:${s.short}`);
+    }
+  }
+  assert.match(tlDesk, /Observed at bay/i, 'Timeline must display observed bay arrival');
+  assert.match(tlDesk, /↑\s*Return/i, 'Desktop vertical timeline must show bottom-to-top Return loop');
+  assert.match(tlMob, /↓\s*Return/i, 'Mobile stacked vertical timeline must flow top-to-bottom');
+
+  // 4. Street Map: h1 stop title, TD bar, bay memory row, full-loop row
+  const mapHtml = win.MBViewRouteMap.render(state, false);
+  assert.match(mapHtml, /<h1\b[^>]*>[^<]*Cyberport Rd \(Phase 2\)/i, 'Map panel must use h1 for stop title');
+  assert.match(mapHtml, /13\s*km\/h/, 'Map sidebar must surface TD corridor speed');
+  assert.match(mapHtml, /At Cyberport\?/, 'Map sidebar must surface observed bay arrival');
+  assert.match(mapHtml, /Full loop/i, 'Map sidebar must include full-loop buses');
+});

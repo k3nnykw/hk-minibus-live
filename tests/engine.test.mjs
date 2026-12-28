@@ -604,3 +604,112 @@ test('Turnaround-only alert uses pure-GPS copy on both outbound and inbound stop
     assert.ok(!/timetable\s+claims|schedule\s+guess|timetable\s+guess/i.test(allText), `${label} alert must not mention timetable claims or schedule guesses`);
   }
 });
+
+test('TD_SEGMENTS maps HK TD road detectors onto 69X & 58 corridors and stretches ETAs during jams', () => {
+  const MB = loadDataModule();
+  assert.ok(MB.TD_SEGMENTS, 'MBData.TD_SEGMENTS must be exported');
+  assert.ok(MB.TD_SEGMENTS['69X_2'] && MB.TD_SEGMENTS['69X_2'][0], '69X_2 leg 0 (Aberdeen Tunnel) must have TD segments');
+  assert.ok(MB.TD_SEGMENTS['58_1'] && MB.TD_SEGMENTS['58_1'][2], '58_1 leg 2 (Shek Pai Wan Rd) must have TD segments');
+
+  // Parse per-segment speeds from XML
+  const jamXml = `<traffic><date>2026-12-28</date><time>18:20:00</time>
+    <segment><segment_id>1062</segment_id><valid>Y</valid><speed>13.0</speed></segment>
+    <segment><segment_id>5120</segment_id><valid>Y</valid><speed>13.0</speed></segment>
+    <segment><segment_id>2184</segment_id><valid>Y</valid><speed>18.0</speed></segment>
+    <segment><segment_id>3613</segment_id><valid>Y</valid><speed>18.0</speed></segment>
+    <segment><segment_id>1944</segment_id><valid>Y</valid><speed>58.0</speed></segment>
+    <segment><segment_id>2900</segment_id><valid>N</valid><speed>5.0</speed></segment>
+  </traffic>`;
+  const parsed = MB.parseTrafficXml(jamXml);
+  assert.ok(parsed && parsed.segments, 'parseTrafficXml must include per-segment speeds map');
+  assert.equal(parsed.segments['1062'], 13);
+  assert.equal(parsed.segments['2184'], 18);
+  assert.equal(parsed.segments['2900'], undefined, 'Invalid segment N must be ignored');
+
+  const td = MB.computeTdTraffic(parsed);
+  assert.ok(td && td.legMultipliers && td.routeCorridors && Array.isArray(td.tdSlowZones));
+  assert.equal(td.routeCorridors['69X'].level, 'jam');
+  assert.match(td.routeCorridors['69X'].text, /13\s*km\/h/i);
+  assert.equal(td.routeCorridors['58'].level, 'warn');
+  assert.match(td.routeCorridors['58'].text, /18\s*km\/h/i);
+  assert.ok(td.tdSlowZones.some(z => z.route === '69X' && z.dir === 'in' && z.segStart === 0 && z.level === 'jam'));
+  assert.ok(td.tdSlowZones.some(z => z.route === '58' && z.dir === 'out' && z.segStart === 2 && z.level === 'warn'));
+
+  // Compare ETA with normal vs jammed TD speeds on 69X returning through tunnel
+  const busInTunnel = { id: '69X-in-1', route: '69X', dir: 'in', pos: 0.2, bunched: false, slow: false, stalled: false, where: 'Entering tunnel', raw: '' };
+  const normalEv = MB.evaluateBusForStop(busInTunnel, '69X', 'out', 3);
+  const jammedEv = MB.evaluateBusForStop(busInTunnel, '69X', 'out', 3, td);
+  assert.ok(jammedEv.sortMin >= normalEv.sortMin + 4, `Tunnel jam must stretch ETA by >=4 min (normal=${normalEv.sortMin}, jammed=${jammedEv.sortMin})`);
+  assert.equal(jammedEv.delayLevel, 'jam');
+  assert.ok(jammedEv.delayTag && /\+\d+m/.test(jammedEv.delayTag), 'Jammed bus must carry explicit +Nm delayTag');
+
+  // Direct bus in moderate TD slow traffic keeps High confidence separated from amber delayTag
+  const bus58Approach = { id: '58-out-1', route: '58', dir: 'out', pos: 2.35, bunched: false, slow: false, stalled: false, where: 'Climbing Tin Wan', raw: '' };
+  const ev58 = MB.evaluateBusForStop(bus58Approach, '58', 'out', 4, td);
+  assert.equal(ev58.role, 'direct');
+  assert.equal(ev58.conf, 'high', 'Moderate TD slowdown must not downgrade direct bus confidence below High');
+  assert.equal(ev58.delayLevel, 'warn');
+  assert.ok(ev58.delayTag && /\+\d+m/.test(ev58.delayTag), 'Slow direct bus must surface separate delayTag');
+});
+
+test('Full-loop bus visibility evaluates buses that already passed target stop as role="loop"', () => {
+  const MB = loadDataModule();
+  const ds = {
+    polledAt: 'Live · 11:19 HKT', isLive: true, slowZones: [],
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 0.57, bunched: false, slow: false, stalled: false, where: 'Between CWB & Ocean Ct', raw: '' },
+      { id: '69X-out-1', route: '69X', dir: 'out', pos: 11.8, bunched: false, slow: false, stalled: false, where: 'Approaching Causeway Bay', raw: '' },
+      { id: '69X-out-2', route: '69X', dir: 'out', pos: 6.3, bunched: false, slow: false, stalled: false, where: 'Passing Man King', raw: '' }
+    ]
+  };
+  const arrivals = MB.getStopArrivals(ds, '69X', 'out', 3);
+  assert.equal(arrivals.length, 3, 'All 3 active 69X buses must be evaluated (1 turnaround + 2 full loop)');
+  assert.equal(arrivals[0].role, 'turnaround');
+  assert.equal(arrivals[1].role, 'loop');
+  assert.equal(arrivals[2].role, 'loop');
+  assert.equal(arrivals[1].conf, 'loop');
+  assert.match(arrivals[1].etaLabel, /^~\d+–\d+\s+min$/);
+  assert.ok(arrivals[1].sortMin < arrivals[2].sortMin, 'Closer full-loop bus must sort ahead of farther one');
+
+  const al = MB.getRouteAlert(ds, '69X', 'out', 3);
+  assert.equal(al.fleetCount, 3, 'getRouteAlert must report exact active fleetCount');
+  assert.deepEqual({ ...al.counts }, { direct: 0, turnaround: 1, loop: 2 });
+});
+
+test('updateTerminusMemory records bay arrival, clears on departure, and expires after 12 minutes', () => {
+  const MB = loadDataModule();
+  assert.equal(typeof MB.updateTerminusMemory, 'function', 'MBData.updateTerminusMemory must exist');
+  const t0 = Date.parse('2026-12-28T11:16:00+08:00');
+
+  // Prev sweep: 69X return bus right next to Cyberport terminus (pos 6.6 on 8-stop lane 69X_2)
+  const prevDs = {
+    polledMs: t0,
+    buses: [{ id: '69X-in-1', route: '69X', dir: 'in', pos: 6.6, firstDiff: 1 }]
+  };
+  // Curr sweep 30s later: returning bus vanished into Cyberport bay, no new outbound bus yet
+  const currArrived = {
+    polledMs: t0 + 30000,
+    buses: []
+  };
+  const mem1 = MB.updateTerminusMemory({}, prevDs, currArrived, t0 + 30000);
+  const entry = mem1['69X_out'];
+  assert.ok(entry, 'Must record Cyberport terminus bay arrival for 69X outbound');
+  assert.match(entry.place, /Cyberport/i);
+  assert.equal(entry.arrivedMs, t0 + 30000);
+
+  // 3 min later: still waiting at bay
+  const mem2 = MB.updateTerminusMemory(mem1, currArrived, { polledMs: t0 + 210000, buses: [] }, t0 + 210000);
+  assert.ok(mem2['69X_out'], 'Bay observation should persist while bus has not departed');
+
+  // New outbound bus departs Cyberport (pos 0.8) -> clears bay memory immediately!
+  const currDeparted = {
+    polledMs: t0 + 240000,
+    buses: [{ id: '69X-out-1', route: '69X', dir: 'out', pos: 0.8, firstDiff: 1 }]
+  };
+  const mem3 = MB.updateTerminusMemory(mem2, currArrived, currDeparted, t0 + 240000);
+  assert.equal(mem3['69X_out'], undefined, 'Departing outbound bus must clear bay memory immediately');
+
+  // Expiry: after >12 minutes without departure, entry auto-expires
+  const memExpired = MB.updateTerminusMemory(mem1, currArrived, { polledMs: t0 + 13 * 60000, buses: [] }, t0 + 13 * 60000);
+  assert.equal(memExpired['69X_out'], undefined, 'Bay memory must expire after 12 minutes');
+});
