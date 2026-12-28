@@ -112,10 +112,10 @@ window.MBViewRouteMap = (() => {
     }
     if (!v) {
       const routeCol = route === '69X' ? '#047857' : '#0369a1';
-      if (b && b.role === 'direct') {
-        v = { cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct', color: routeCol };
-      } else if (b && b.delayLevel === 'jam') {
+      if (b && b.delayLevel === 'jam') {
         v = { cls: 'jam', color: '#dc2626' };
+      } else if (b && b.role === 'direct') {
+        v = { cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct', color: routeCol };
       } else if (b && b.role === 'turnaround') {
         v = { cls: 'turn', color: '#d97706' };
       } else {

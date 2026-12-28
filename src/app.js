@@ -192,12 +192,12 @@ window.MBApp = (() => {
     const routeColor = route === '69X' ? '#047857' : '#0369a1';
     let cls;
     let dotColor;
-    if (isDirect) {
-      cls = b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct';
-      dotColor = routeColor;
-    } else if (b && b.delayLevel === 'jam') {
+    if (b && b.delayLevel === 'jam') {
       cls = 'jam';
       dotColor = '#dc2626';
+    } else if (isDirect) {
+      cls = b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct';
+      dotColor = routeColor;
     } else if (b && b.role === 'turnaround') {
       cls = 'turn';
       dotColor = '#d97706';
@@ -209,7 +209,7 @@ window.MBApp = (() => {
       cls,
       dotColor,
       color: dotColor,
-      bgStyle: isDirect ? 'style="background:' + routeColor + '"' : ''
+      bgStyle: cls.startsWith('direct') ? 'style="background:' + routeColor + '"' : ''
     };
   }
 

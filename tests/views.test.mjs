@@ -301,4 +301,13 @@ test('All 4 views render Full-Loop buses, Bay Memory, TD corridor speeds, and Ve
   assert.match(mapHtml, /13\s*km\/h/, 'Map sidebar must surface TD corridor speed');
   assert.match(mapHtml, /At Cyberport\?/, 'Map sidebar must surface observed bay arrival');
   assert.match(mapHtml, /Full loop/i, 'Map sidebar must include full-loop buses');
+
+  // 5. Direct bus in TD jam uses crimson jam styling rather than plain route fill
+  const jammedDirect = win.MBApp.busVisual('69X', { role: 'direct', delayLevel: 'jam' });
+  assert.equal(jammedDirect.cls, 'jam');
+  assert.equal(jammedDirect.dotColor, '#dc2626');
+  assert.equal(jammedDirect.bgStyle, '');
+  const warnedDirect = win.MBApp.busVisual('58', { role: 'direct', delayLevel: 'warn' });
+  assert.equal(warnedDirect.cls, 'direct warn-ring');
+  assert.match(warnedDirect.bgStyle, /#0369a1/);
 });

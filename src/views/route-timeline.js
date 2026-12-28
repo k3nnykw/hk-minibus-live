@@ -39,15 +39,15 @@ window.MBViewRouteTimeline = (() => {
       } catch (_) { /* fall through */ }
     }
     const routeCol = route === '69X' ? '#047857' : '#0369a1';
-    if (b.role === 'direct') {
+    if (b && b.delayLevel === 'jam') return { cls: 'jam', dotColor: '#dc2626', bgStyle: '' };
+    if (b && b.role === 'direct') {
       return {
         cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct',
         dotColor: routeCol,
         bgStyle: ` style="background:${routeCol}"`
       };
     }
-    if (b.delayLevel === 'jam') return { cls: 'jam', dotColor: '#dc2626', bgStyle: '' };
-    if (b.role === 'turnaround') return { cls: 'turn', dotColor: '#d97706', bgStyle: '' };
+    if (b && b.role === 'turnaround') return { cls: 'turn', dotColor: '#d97706', bgStyle: '' };
     return { cls: 'loop', dotColor: '#64748b', bgStyle: '' };
   }
 
