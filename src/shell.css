@@ -425,6 +425,8 @@ button, input, select { font-family: inherit; }
   background: var(--c-69x-bar); vertical-align: middle;
 }
 .leg-bar.r58 { background: var(--c-58-bar); }
+.leg-bar.warn { background: #d97706; }
+.leg-bar.jam { background: var(--c-jam-stroke); }
 .leg-bar.turn { background: #d97706; }
 .leg-bar.loop { background: #64748b; }
 
@@ -457,7 +459,7 @@ button, input, select { font-family: inherit; }
 .sig-pill.high { background: var(--c-hi-bg); border-color: var(--c-hi-bd); color: var(--c-hi); }
 .sig-pill.med { background: var(--c-med-bg); border-color: var(--c-med-bd); color: var(--c-med); }
 .sig-pill.low { background: var(--c-warn-bg); border-color: var(--c-warn-bd); color: var(--c-warn); }
-.sig-pill.term { background: var(--c-term-bg); border-color: var(--c-term-bd); color: var(--c-term); }
+.sig-pill.term { background: #ffffff; border-color: var(--c-term-bd); color: var(--c-term); }
 .sig-pill .sig { font-size: inherit; font-weight: inherit; color: inherit; }
 
 .delay-tag {
@@ -470,7 +472,7 @@ button, input, select { font-family: inherit; }
 .delay-tag.jam { background: var(--c-jam-bg); color: var(--c-jam); border-color: var(--c-jam-bd); }
 
 .td-speed { font-weight: 700; color: var(--ink-2); white-space: nowrap; }
-.td-speed.ok { color: var(--c-live); }
+.td-speed.ok { color: var(--c-69x); }
 .td-speed.warn { color: var(--c-warn); }
 .td-speed.jam { color: var(--c-jam); }
 

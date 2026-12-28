@@ -42,9 +42,9 @@ window.MBApp = (() => {
     const out = {};
     for (const key of Object.keys(parsed)) {
       const entry = parsed[key];
-      if (!entry || typeof entry !== 'object') continue;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const arrived = Number(entry.arrivedMs);
-      if (!Number.isFinite(arrived) || now - arrived > TERMINUS_TTL_MS) continue;
+      if (!Number.isFinite(arrived) || now - arrived > TERMINUS_TTL_MS || arrived > now + 60000) continue;
       out[key] = entry;
     }
     return out;
@@ -190,12 +190,27 @@ window.MBApp = (() => {
   function busVisual(route, b) {
     const isDirect = !!b && b.role === 'direct';
     const routeColor = route === '69X' ? '#047857' : '#0369a1';
+    let cls;
+    let dotColor;
     if (isDirect) {
-      return { cls: b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct', color: routeColor };
+      cls = b.delayLevel === 'warn' ? 'direct warn-ring' : 'direct';
+      dotColor = routeColor;
+    } else if (b && b.delayLevel === 'jam') {
+      cls = 'jam';
+      dotColor = '#dc2626';
+    } else if (b && b.role === 'turnaround') {
+      cls = 'turn';
+      dotColor = '#d97706';
+    } else {
+      cls = 'loop';
+      dotColor = '#64748b';
     }
-    if (b && b.delayLevel === 'jam') return { cls: 'jam', color: '#dc2626' };
-    if (b && b.role === 'turnaround') return { cls: 'turn', color: '#d97706' };
-    return { cls: 'loop', color: '#64748b' };
+    return {
+      cls,
+      dotColor,
+      color: dotColor,
+      bgStyle: isDirect ? 'style="background:' + routeColor + '"' : ''
+    };
   }
 
   function alertBoxHtml(alert) {
