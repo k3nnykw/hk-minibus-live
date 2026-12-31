@@ -5,7 +5,7 @@
  * every 30s during HK service hours (05:55-00:45 HKT), appending compact JSONL rows rotated by HKT date.
  *
  * Usage:
- *   node scripts/log_telemetry.mjs [--interval 30] [--hours 24] [--out .telemetry] [--always]
+ *   node scripts/log_telemetry.mjs [--interval 30] [--hours 24] [--until 2027-01-06T01:00:00+08:00] [--out .telemetry] [--always]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,10 +17,36 @@ function getArg(name, fallback) {
 }
 const INTERVAL_S = Math.max(15, Number(getArg('--interval', '30')) || 30);
 const MAX_HOURS = Number(getArg('--hours', '24')) || 24;
+const UNTIL_RAW = getArg('--until', '');
+const UNTIL_MS = UNTIL_RAW ? Date.parse(UNTIL_RAW) : NaN;
 const OUT_DIR = getArg('--out', path.resolve(import.meta.dirname, '..', '.telemetry'));
 const ALWAYS_POLL = args.includes('--always');
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
+
+// Single-instance PID guard so repeated logon/task triggers never duplicate polling
+const PID_FILE = path.join(OUT_DIR, 'logger.pid');
+function isPidAlive(pid) {
+  if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) return false;
+  try { process.kill(pid, 0); return true; } catch (_) { return false; }
+}
+try {
+  if (fs.existsSync(PID_FILE)) {
+    const existing = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+    if (isPidAlive(existing)) {
+      console.log(`Telemetry logger already running (PID ${existing}); exiting.`);
+      process.exit(0);
+    }
+  }
+  fs.writeFileSync(PID_FILE, String(process.pid));
+} catch (_) { /* best-effort lock */ }
+function removePidFile() {
+  try {
+    if (fs.existsSync(PID_FILE) && Number(fs.readFileSync(PID_FILE, 'utf8').trim()) === process.pid) {
+      fs.unlinkSync(PID_FILE);
+    }
+  } catch (_) { /* ignore */ }
+}
 
 // Relevant HK TD detector IDs across 69X, 58, and 69 corridors (Aberdeen Tunnel, Shek Pai Wan Rd, Aberdeen Praya Rd)
 const TD_IDS = new Set([
@@ -159,11 +185,16 @@ async function runSweep(allLanes) {
   console.log(`[${hkt.date} ${hkt.time}] sweeps=${results.length} errs=${errs} gpsRows=${gpsRows} td=${trafficInfo ? trafficInfo.time + '(' + Object.keys(trafficInfo.segments).length + ' segs)' : 'none'} -> ${path.basename(logFile)}`);
 }
 
+const stopAt = Number.isFinite(UNTIL_MS) ? UNTIL_MS : (Date.now() + MAX_HOURS * 3600000);
+if (Date.now() >= stopAt) {
+  console.log(`Telemetry logger past stop time (${new Date(stopAt).toISOString()}); exiting cleanly.`);
+  removePidFile();
+  process.exit(0);
+}
 const probe69 = await discoverProbe69();
 const allLanes = [...LANES, ...probe69];
-console.log(`Telemetry logger started: ${allLanes.map(l => `${l.route}_${l.rseq}(${l.count})`).join(', ')} | interval=${INTERVAL_S}s | maxHours=${MAX_HOURS} | out=${OUT_DIR}`);
+console.log(`Telemetry logger started (PID ${process.pid}): ${allLanes.map(l => `${l.route}_${l.rseq}(${l.count})`).join(', ')} | interval=${INTERVAL_S}s | until=${new Date(stopAt + 8 * 3600000).toISOString().slice(0, 19)} HKT | out=${OUT_DIR}`);
 
-const stopAt = Date.now() + MAX_HOURS * 3600000;
 let running = true;
 let sleepTimer = null;
 let sleepResolve = null;
@@ -181,6 +212,7 @@ function requestStop() {
 }
 process.on('SIGINT', requestStop);
 process.on('SIGTERM', requestStop);
+process.on('exit', removePidFile);
 
 while (running && Date.now() < stopAt) {
   const hkt = hktParts(Date.now());
@@ -190,10 +222,11 @@ while (running && Date.now() < stopAt) {
     } catch (err) {
       console.error(`[${hkt.date} ${hkt.time}] sweep error:`, err && err.message ? err.message : err);
     }
-    if (running) await interruptibleSleep(INTERVAL_S * 1000);
+    if (running) await interruptibleSleep(Math.min(INTERVAL_S * 1000, Math.max(0, stopAt - Date.now())));
   } else {
     console.log(`[${hkt.date} ${hkt.time}] outside HK service window (05:55-00:45 HKT), sleeping 5m...`);
-    if (running) await interruptibleSleep(300000);
+    if (running) await interruptibleSleep(Math.min(300000, Math.max(0, stopAt - Date.now())));
   }
 }
+removePidFile();
 console.log('Telemetry logger exited cleanly.');
