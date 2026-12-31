@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'hk-minibus-live-';
-const CACHE_NAME = CACHE_PREFIX + 'v8';
+const CACHE_NAME = CACHE_PREFIX + 'v9';
 const SHELL_ASSETS = [
   './',
   './index.html',
