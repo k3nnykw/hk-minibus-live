@@ -141,6 +141,10 @@ window.MBData = (() => {
     return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
   }
 
+  function hasNum(v) {
+    return v != null && v !== '' && Number.isFinite(Number(v));
+  }
+
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
@@ -283,10 +287,11 @@ window.MBData = (() => {
         if (!count) continue;
         // Harmonic mean preserves portal bottlenecks (physically exact for segment travel time)
         const speedKmh = count / invSum;
-        // Free-flow deadband (>=85% of baseKmh) avoids inflating normal daytime flow
-        const ratio = speedKmh >= entry.baseKmh * 0.85
+        // Continuous deadband hinge at 85% of baseKmh (zero step jump, no free-flow inflation)
+        const deadKmh = entry.baseKmh * 0.85;
+        const ratio = speedKmh >= deadKmh
           ? 1.0
-          : clamp(entry.baseKmh / Math.max(speedKmh, 8), 1.0, 2.2);
+          : clamp(deadKmh / Math.max(speedKmh, 8), 1.0, 2.2);
         const extraMin = ((SEG_MIN[key] && SEG_MIN[key][segIdx]) || 1.2) * (ratio - 1);
         let level = 'ok';
         if ((speedKmh <= 16 && extraMin >= 2.5) || extraMin >= 6.0) level = 'jam';
@@ -352,7 +357,7 @@ window.MBData = (() => {
       const key = `${route}_${rseq}`;
       const bucket = byLane[key] || (byLane[key] = {});
       const slot = bucket[sseq] || (bucket[sseq] = { gps: [] });
-      const refMs = Number.isFinite(Number(item.genMs)) ? Number(item.genMs) : nowMs;
+      const refMs = hasNum(item.genMs) ? Number(item.genMs) : nowMs;
       const etas = Array.isArray(item.etas) ? item.etas : [];
       for (const e of etas) {
         if (!e) continue;
@@ -396,7 +401,8 @@ window.MBData = (() => {
         const matchedRowToBus = new Map();
 
         if (M > 0 && K > 0) {
-          const UNMATCH_ROW_PEN = 600000;
+          // Strictly above any feasible matchCost so severe jams within maxErr still stitch instead of splitting
+          const UNMATCH_ROW_PEN = 5e6;
           const INF = 1e15;
           const dp = Array.from({ length: M + 1 }, () => new Float64Array(K + 1).fill(INF));
           const choice = Array.from({ length: M + 1 }, () => new Uint8Array(K + 1));
@@ -572,9 +578,9 @@ window.MBData = (() => {
       }
     }
 
-    // Attach lane-local GPS slow zones so evaluateBusForStop can scope slowness strictly upstream of target stop
+    // Attach lane-local GPS slow zones strictly ahead of bus.pos so upstream stops stay clean
     for (const b of buses) {
-      b.gpsSlowZones = slowZones.filter(z => z.route === b.route && z.dir === b.dir && b.pos <= z.segEnd + 0.5);
+      b.gpsSlowZones = slowZones.filter(z => z.route === b.route && z.dir === b.dir && b.pos < z.segEnd);
       if (b.gpsSlowZones.length) b.slow = true;
     }
 
@@ -752,8 +758,18 @@ window.MBData = (() => {
     const targetName = targetStops[tIdx].short;
 
     function obsMinutes(o) {
-      if (o && Number.isFinite(Number(o.remMin))) return Math.max(0, Number(o.remMin));
+      if (o && hasNum(o.remMin)) return Math.max(0, Number(o.remMin));
       return Math.max(0, Number(o && o.diff) || 0);
+    }
+
+    function findAnchorObs(obsList, maxSeq) {
+      let best = null;
+      for (const o of obsList) {
+        if (!o || !hasNum(o.seq) || (!hasNum(o.remMin) && !hasNum(o.diff))) continue;
+        const sq = Number(o.seq);
+        if (sq <= maxSeq && (!best || sq > Number(best.seq))) best = o;
+      }
+      return best;
     }
 
     // Same direction & upstream of target stop -> Direct GPS!
@@ -761,20 +777,13 @@ window.MBData = (() => {
       const obsList = Array.isArray(bus.observations) ? bus.observations : [];
       let mins;
       if (obsList.length) {
-        const exact = obsList.find(o => o && Number(o.seq) === tIdx + 1 && (Number.isFinite(Number(o.remMin)) || Number.isFinite(Number(o.diff))));
-        if (exact) {
-          mins = obsMinutes(exact);
+        const anchor = findAnchorObs(obsList, tIdx + 1);
+        if (anchor && Number(anchor.seq) === tIdx + 1) {
+          mins = obsMinutes(anchor);
+        } else if (anchor) {
+          mins = obsMinutes(anchor) + driveMinutes(busKey, Number(anchor.seq) - 1, tIdx, tdTraffic);
         } else {
-          let anchor = null;
-          for (const o of obsList) {
-            if (!o || !Number.isFinite(Number(o.seq)) || (!Number.isFinite(Number(o.remMin)) && !Number.isFinite(Number(o.diff)))) continue;
-            if (Number(o.seq) <= tIdx + 1 && (!anchor || Number(o.seq) > Number(anchor.seq))) anchor = o;
-          }
-          if (anchor) {
-            mins = obsMinutes(anchor) + driveMinutes(busKey, Number(anchor.seq) - 1, tIdx, tdTraffic);
-          } else {
-            mins = driveMinutes(busKey, bus.pos, tIdx, tdTraffic);
-          }
+          mins = driveMinutes(busKey, bus.pos, tIdx, tdTraffic);
         }
       } else {
         mins = driveMinutes(busKey, bus.pos, tIdx, tdTraffic);
@@ -814,11 +823,7 @@ window.MBData = (() => {
     // Opposite direction -> Turnaround extrapolation anchored to live eGMB terminus GPS ETA when observed
     if (bus.dir !== targetDir) {
       const obsList = Array.isArray(bus.observations) ? bus.observations : [];
-      let furthestObs = null;
-      for (const o of obsList) {
-        if (!o || !Number.isFinite(Number(o.seq)) || (!Number.isFinite(Number(o.remMin)) && !Number.isFinite(Number(o.diff)))) continue;
-        if (!furthestObs || Number(o.seq) > Number(furthestObs.seq)) furthestObs = o;
-      }
+      const furthestObs = findAnchorObs(obsList, busStops.length);
       const d1 = tdDelayBetween(busKey, bus.pos, busStops.length - 1, tdTraffic);
       const d2 = tdDelayBetween(targetKey, 0, tIdx, tdTraffic);
       const toTerm = furthestObs
@@ -862,11 +867,7 @@ window.MBData = (() => {
     // Same direction but already past target stop -> Full loop back around (anchored to live end-of-lane GPS ETA)
     if (bus.dir === targetDir && bus.pos > tIdx) {
       const obsList = Array.isArray(bus.observations) ? bus.observations : [];
-      let furthestObs = null;
-      for (const o of obsList) {
-        if (!o || !Number.isFinite(Number(o.seq)) || (!Number.isFinite(Number(o.remMin)) && !Number.isFinite(Number(o.diff)))) continue;
-        if (!furthestObs || Number(o.seq) > Number(furthestObs.seq)) furthestObs = o;
-      }
+      const furthestObs = findAnchorObs(obsList, busStops.length);
       const toEnd = furthestObs
         ? obsMinutes(furthestObs) + driveMinutes(busKey, Number(furthestObs.seq) - 1, busStops.length - 1, tdTraffic)
         : driveMinutes(busKey, bus.pos, busStops.length - 1, tdTraffic);
@@ -1020,14 +1021,18 @@ window.MBData = (() => {
     const prevBuses = prevDataset && Array.isArray(prevDataset.buses) ? prevDataset.buses : [];
     const out = {};
 
+    const isDepartingBay = (route, forDir) => {
+      const depKey = laneKey(route, forDir);
+      return currBuses.some(b => b && b.route === route && b.dir === forDir &&
+        hasNum(b.pos) && driveMinutes(depKey, 0, Number(b.pos)) <= 4.5);
+    };
+
     // Carry forward unexpired entries, clearing immediately on a departing bus
     for (const k of Object.keys(prev)) {
       const e = prev[k];
       if (!e || !Number.isFinite(e.arrivedMs)) continue;
       if (now - e.arrivedMs > TTL_MS || e.arrivedMs > now + 60000) continue;
-      const departing = currBuses.some(b => b && b.route === e.route && b.dir === e.forDir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) <= 3.5);
-      if (departing) continue;
+      if (isDepartingBay(e.route, e.forDir)) continue;
       out[k] = e;
     }
 
@@ -1043,17 +1048,15 @@ window.MBData = (() => {
       const lastIdx = bStops.length - 1;
       const zoneStart = lastIdx - 1.2;
       const prevNear = prevBuses.filter(b => b && b.route === lane.route && b.dir === lane.dir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) >= zoneStart).length;
+        hasNum(b.pos) && Number(b.pos) >= zoneStart).length;
       if (!prevNear) continue;
       const currNear = currBuses.filter(b => b && b.route === lane.route && b.dir === lane.dir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) >= zoneStart - 0.35).length;
+        hasNum(b.pos) && Number(b.pos) >= zoneStart - 0.35).length;
       if (currNear >= prevNear) continue;
       const forDir = lane.dir === 'out' ? 'in' : 'out';
       const mk = `${lane.route}_${forDir}`;
       if (out[mk]) continue;
-      const departing = currBuses.some(b => b && b.route === lane.route && b.dir === forDir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) <= 3.5);
-      if (departing) continue;
+      if (isDepartingBay(lane.route, forDir)) continue;
       const lastStop = bStops[lastIdx];
       out[mk] = {
         route: lane.route, forDir, place: lastStop.name,

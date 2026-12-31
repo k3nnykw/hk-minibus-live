@@ -3,14 +3,13 @@
  * Full-Day Segment & Per-Segment TD Traffic Weight Calibrator (Step B).
  * Reads 1+ days of JSONL telemetry logs from scripts/log_telemetry.mjs and:
  *   1. Splits sweeps chronologically into Train (first 65%) and Held-Out Test (last 35%)
- *   2. Fits empirical free-flow SEG_MIN[key][seg] (median when TD free-flow)
- *   3. Fits per-segment TD sensitivity weight alpha_{k,i} in T/T0 = 1 + alpha*(v0/vH - 1)
- *      comparing lag=0m vs lag=5m TD alignment, flagging low-correlation streets for weight=0
- *   4. Measures empirical terminus layover times at Cyberport & Aberdeen by hour of day
- *   5. Evaluates held-out Test MAE before vs after per-segment TD weighting (A/B validation)
+ *   2. Fits per-segment TD sensitivity weight alpha_{k,i} in T/T0 = 1 + alpha*(v0/vH - 1)
+ *      across observed GPS legs (segIdx >= 1) and seq1->seq2 Scheduled deltas (segIdx === 0),
+ *      comparing lag=0m vs lag=5m TD alignment and evaluating held-out Test MAE (A/B validation)
+ *   3. Reports empirical free-flow SEG_MIN medians across all 43 legs
  *
  * Usage:
- *   node scripts/calibrate_td.mjs S:/scratch/hk-minibus-telemetry/telemetry_2026-12-31.jsonl [more.jsonl...]
+ *   node scripts/calibrate_td.mjs <telemetry.jsonl> [more.jsonl...]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +21,8 @@ if (!files.length) {
   process.exit(1);
 }
 
-const code = fs.readFileSync(path.resolve('C:/projects/hk-minibus-live/src/data.js'), 'utf8');
+const engineFile = path.resolve(import.meta.dirname, '..', 'src', 'data.js');
+const code = fs.readFileSync(engineFile, 'utf8');
 const ctx = {
   window: {}, console, Date, Math, Number, Array, Object, Set, Map, Promise, JSON,
   parseFloat, parseInt, isFinite, isNaN, String, Boolean, Error, RegExp, setTimeout, clearTimeout
@@ -66,13 +66,25 @@ function harmonicSpeed(tdSegs, ids) {
   return n ? n / inv : null;
 }
 
-function collectSamples(list) {
-  const segSamples = {}; // key -> segIdx -> [{ dtMin, vH, hour }]
+// Find TD segments snapshot closest to targetMs (supports lag=0m vs lag=5m alignment)
+function tdAt(allSweeps, targetMs) {
+  let best = null, bestDiff = Infinity;
+  for (const s of allSweeps) {
+    if (!s.trafficInfo || !s.trafficInfo.segments) continue;
+    const d = Math.abs(s.nowMs - targetMs);
+    if (d < bestDiff) { bestDiff = d; best = s.trafficInfo.segments; }
+  }
+  return bestDiff <= 120000 ? best : null;
+}
+
+function collectSamples(list, allSweeps, lagMs) {
+  const segSamples = {}; // key -> segIdx -> [{ dtMin, vH }]
   for (const sw of list) {
     const core = (sw.results || []).filter(r => r.route === '69X' || r.route === '58');
     const ds = MB.parseSweepResults(core, { nowMs: sw.nowMs, trafficInfo: sw.trafficInfo || null, isLive: true });
-    const hour = Number((sw.hkt || '12:00:00').slice(0, 2));
-    const tdSegs = sw.trafficInfo && sw.trafficInfo.segments;
+    const tdSegs = lagMs ? tdAt(allSweeps, sw.nowMs + lagMs) : (sw.trafficInfo && sw.trafficInfo.segments);
+
+    // 1. Live GPS consecutive-stop travel times (segIdx >= 1)
     for (const b of ds.buses) {
       const key = MB.laneKey(b.route, b.dir);
       const obs = b.observations || [];
@@ -83,49 +95,73 @@ function collectSamples(list) {
         const segIdx = obs[i - 1].seq - 1;
         const tdDef = MB.TD_SEGMENTS[key] && MB.TD_SEGMENTS[key][segIdx];
         const vH = tdDef ? harmonicSpeed(tdSegs, tdDef.ids) : null;
-        ((segSamples[key] ||= {})[segIdx] ||= []).push({ dtMin, vH, hour });
+        ((segSamples[key] ||= {})[segIdx] ||= []).push({ dtMin, vH });
+      }
+    }
+
+    // 2. First-leg (segIdx === 0) eGMB baseline delta from seq 1 -> seq 2 Scheduled trips
+    for (const lane of MB.LANES) {
+      const key = MB.laneKey(lane.route, lane.dir);
+      const r1 = core.find(r => r.route === lane.route && r.rseq === lane.rseq && r.sseq === 1);
+      const r2 = core.find(r => r.route === lane.route && r.rseq === lane.rseq && r.sseq === 2);
+      const s1 = (r1?.etas || []).filter(e => e.remarks_en === 'Scheduled');
+      const s2 = (r2?.etas || []).filter(e => e.remarks_en === 'Scheduled');
+      if (!s1.length || !s2.length) continue;
+      for (const a of s1) {
+        const t0 = Date.parse(a.timestamp);
+        const match = s2.find(b => {
+          const d = (Date.parse(b.timestamp) - t0) / 60000;
+          return d > 0.2 && d < 25;
+        });
+        if (match) {
+          const dtMin = (Date.parse(match.timestamp) - t0) / 60000;
+          const tdDef = MB.TD_SEGMENTS[key] && MB.TD_SEGMENTS[key][0];
+          const vH = tdDef ? harmonicSpeed(tdSegs, tdDef.ids) : null;
+          ((segSamples[key] ||= {})[0] ||= []).push({ dtMin, vH });
+          break;
+        }
       }
     }
   }
   return segSamples;
 }
 
-const trSamples = collectSamples(train);
-const teSamples = collectSamples(holdout);
-
-console.log('=== 1. FITTED FREE-FLOW SEG_MIN & PER-SEGMENT TD WEIGHTS (alpha) ===');
-for (const key of Object.keys(MB.TD_SEGMENTS)) {
-  const defs = MB.TD_SEGMENTS[key];
-  for (const segStr of Object.keys(defs)) {
-    const segIdx = Number(segStr);
-    const tr = (trSamples[key]?.[segIdx] || []).filter(x => x.vH != null);
-    const te = (teSamples[key]?.[segIdx] || []).filter(x => x.vH != null);
-    if (tr.length < 10) {
-      console.log(`  ${key}[${segIdx}] (${defs[segStr].label}): insufficient samples (train=${tr.length}, holdout=${te.length}) — keep logging`);
-      continue;
+for (const [lagLabel, lagMs] of [['lag=0m (live TD)', 0], ['lag=+5m (compensated TD)', 300000]]) {
+  const trSamples = collectSamples(train, sweeps, lagMs);
+  const teSamples = collectSamples(holdout, sweeps, lagMs);
+  console.log(`=== PER-SEGMENT TD WEIGHTS (${lagLabel}) ===`);
+  for (const key of Object.keys(MB.TD_SEGMENTS)) {
+    const defs = MB.TD_SEGMENTS[key];
+    for (const segStr of Object.keys(defs)) {
+      const segIdx = Number(segStr);
+      const tr = (trSamples[key]?.[segIdx] || []).filter(x => x.vH != null);
+      const te = (teSamples[key]?.[segIdx] || []).filter(x => x.vH != null);
+      if (tr.length < 10) {
+        console.log(`  ${key}[${segIdx}] (${defs[segStr].label}): insufficient samples (train=${tr.length}, holdout=${te.length})`);
+        continue;
+      }
+      const v0 = percentile(tr.map(x => x.vH), 0.85);
+      const freeFlow = tr.filter(x => x.vH >= v0 * 0.85).map(x => x.dtMin);
+      const T0 = median(freeFlow.length >= 5 ? freeFlow : tr.map(x => x.dtMin));
+      let num = 0, den = 0;
+      for (const s of tr) {
+        const x = Math.max(0, v0 / Math.max(s.vH, 5) - 1);
+        const y = s.dtMin / T0 - 1;
+        num += x * y;
+        den += x * x;
+      }
+      const alpha = den > 1e-4 ? Math.max(0, Math.min(1.5, num / den)) : 0;
+      const maeStatic = te.length ? te.reduce((s, o) => s + Math.abs(T0 - o.dtMin), 0) / te.length : null;
+      const maeWeighted = te.length ? te.reduce((s, o) => {
+        const pred = T0 * (1 + alpha * Math.max(0, v0 / Math.max(o.vH, 5) - 1));
+        return s + Math.abs(pred - o.dtMin);
+      }, 0) / te.length : null;
+      console.log(
+        `  ${key}[${segIdx}] (${defs[segStr].label}): n_tr=${tr.length} n_te=${te.length} | ` +
+        `T0=${T0.toFixed(2)}m v0=${v0.toFixed(1)}km/h alpha=${alpha.toFixed(2)} | ` +
+        `Holdout MAE static=${maeStatic != null ? maeStatic.toFixed(2) + 'm' : 'n/a'} vs weighted=${maeWeighted != null ? maeWeighted.toFixed(2) + 'm' : 'n/a'}`
+      );
     }
-    const v0 = percentile(tr.map(x => x.vH), 0.85);
-    const freeFlow = tr.filter(x => x.vH >= v0 * 0.85).map(x => x.dtMin);
-    const T0 = median(freeFlow.length >= 5 ? freeFlow : tr.map(x => x.dtMin));
-    // Least-squares fit for alpha in (dtMin/T0 - 1) = alpha * max(0, v0/vH - 1)
-    let num = 0, den = 0;
-    for (const s of tr) {
-      const x = Math.max(0, v0 / Math.max(s.vH, 5) - 1);
-      const y = s.dtMin / T0 - 1;
-      num += x * y;
-      den += x * x;
-    }
-    const alpha = den > 1e-4 ? Math.max(0, Math.min(1.5, num / den)) : 0;
-    // Evaluate on held-out test set: static T0 vs weighted TD model
-    const maeStatic = te.length ? te.reduce((s, o) => s + Math.abs(T0 - o.dtMin), 0) / te.length : null;
-    const maeWeighted = te.length ? te.reduce((s, o) => {
-      const pred = T0 * (1 + alpha * Math.max(0, v0 / Math.max(o.vH, 5) - 1));
-      return s + Math.abs(pred - o.dtMin);
-    }, 0) / te.length : null;
-    console.log(
-      `  ${key}[${segIdx}] (${defs[segStr].label}): n_tr=${tr.length} n_te=${te.length} | ` +
-      `T0=${T0.toFixed(2)}m v0=${v0.toFixed(1)}km/h alpha=${alpha.toFixed(2)} | ` +
-      `Holdout MAE static=${maeStatic != null ? maeStatic.toFixed(2) + 'm' : 'n/a'} vs weighted=${maeWeighted != null ? maeWeighted.toFixed(2) + 'm' : 'n/a'}`
-    );
   }
+  console.log('');
 }

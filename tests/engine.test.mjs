@@ -872,4 +872,41 @@ test('STOPS 58_2 stop 10 ID matches live eGMB, late-locking 69X clears bay memor
   assert.ok(Math.abs(td.legMultipliers['69X_2'][0].speedKmh - 24) < 0.2, `Expected harmonic mean ~24 km/h, got ${td.legMultipliers['69X_2'][0].speedKmh}`);
   // 45 km/h is >= 85% of baseKmh=52 (44.2 km/h), so deadband keeps ratio === 1.0 (no free-flow inflation!)
   assert.equal(td.legMultipliers['58_1'][2].ratio, 1.0, 'Normal 45 km/h flow within deadband must not inflate ETA');
+
+  // Continuous deadband hinge: 0.1 km/h below deadband (42.4 vs 42.5) must NOT jump discontinuously
+  const edgeXml = `<traffic><date>2026-12-31</date><time>11:20:00</time>
+    <segment><segment_id>1062</segment_id><valid>Y</valid><speed>42.4</speed></segment>
+  </traffic>`;
+  const edgeTd = MB.computeTdTraffic(MB.parseTrafficXml(edgeXml));
+  assert.ok(edgeTd.legMultipliers['69X_2'][0].extraMin < 0.1, `Expected smooth hinge near deadband, got +${edgeTd.legMultipliers['69X_2'][0].extraMin}m`);
+
+  // Null genMs / null remMin must never coerce to 0 (Unix epoch 1970 or 0 min Arriving)
+  const dsNullGen = MB.parseSweepResults([
+    { route: '58', dir: 'out', rseq: 1, sseq: 5, genMs: null, etas: [{ diff: 6, timestamp: '', remarks_en: null, remarks_tc: null, remarks_sc: null }] }
+  ], { nowMs: t0 });
+  assert.equal(dsNullGen.buses[0].firstTs, t0 + 6 * 60000, 'genMs: null must fall back to nowMs, never epoch 0');
+  const evNullRem = MB.evaluateBusForStop({
+    id: '58-out-1', route: '58', dir: 'out', pos: 3.1,
+    observations: [{ seq: 5, diff: 6, remMin: null }]
+  }, '58', 'out', 4);
+  assert.equal(evNullRem.sortMin, 6, 'remMin: null must fall back to diff (6m), never 0');
+
+  // Severe 17.5m Aberdeen Tunnel jam must stitch as 1 bus + slowZone (not split into 2 phantom buses)
+  const metMin = (m) => ({ diff: Math.round(m), timestamp: new Date(t0 + m * 60000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null });
+  const jamDs = MB.parseSweepResults([
+    { route: '69X', dir: 'out', rseq: 1, sseq: 10, etas: [metMin(1.0)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 11, etas: [metMin(18.5)] }
+  ], { nowMs: t0 });
+  assert.equal(jamDs.buses.length, 1, 'Severe 17.5m tunnel jam must stitch as 1 bus, not split');
+  assert.ok(jamDs.slowZones.some(z => z.segStart === 9 && z.segEnd === 10), 'Severe tunnel jam must emit a slowZone');
+
+  // Time-based bay memory: a 58 bus 8+ min downstream (pos 3.0) must NOT suppress Aberdeen bay arrival
+  const mem58 = MB.updateTerminusMemory({}, {
+    polledMs: t0,
+    buses: [{ id: '58-in-1', route: '58', dir: 'in', pos: 9.7 }]
+  }, {
+    polledMs: t0 + 30000,
+    buses: [{ id: '58-out-1', route: '58', dir: 'out', pos: 3.0 }]
+  }, t0 + 30000);
+  assert.ok(mem58['58_out'], '58 bus 8.5m downstream (pos 3.0) must not suppress new Aberdeen bay arrival');
 });

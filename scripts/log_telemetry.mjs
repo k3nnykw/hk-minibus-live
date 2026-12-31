@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
  * Full-day HK eGMB + HK TD Traffic telemetry recorder (Step B calibration dataset).
- * Polls routes 69X (2000511), 58 (2002580), and corridor probe 69 (2000510) + TD irnAvgSpeed-all.xml
- * every 30s during HK service hours (06:00-00:30 HKT) and appends compact JSONL rows to S:\scratch\hk-minibus-telemetry\
- * (or --out <dir>), rotating daily by HKT date.
+ * Polls routes 69X (2000511), 58 (2002580), and corridor probe 69 + TD irnAvgSpeed-all.xml
+ * every 30s during HK service hours (05:55-00:45 HKT), appending compact JSONL rows rotated by HKT date.
  *
  * Usage:
- *   node scripts/log_telemetry.mjs [--interval 30] [--hours 24] [--out S:/scratch/hk-minibus-telemetry] [--always]
+ *   node scripts/log_telemetry.mjs [--interval 30] [--hours 24] [--out .telemetry] [--always]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +17,7 @@ function getArg(name, fallback) {
 }
 const INTERVAL_S = Math.max(15, Number(getArg('--interval', '30')) || 30);
 const MAX_HOURS = Number(getArg('--hours', '24')) || 24;
-const OUT_DIR = getArg('--out', 'S:/scratch/hk-minibus-telemetry');
+const OUT_DIR = getArg('--out', path.resolve(import.meta.dirname, '..', '.telemetry'));
 const ALWAYS_POLL = args.includes('--always');
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -40,17 +39,27 @@ const LANES = [
   { route: '58',  dir: 'in',  rseq: 2, rid: '2002580', count: 11 }
 ];
 
+async function fetchWithTimeout(url, timeoutMs) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { cache: 'no-store', signal: ctl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 // Discover Route 69 (Cyberport <-> Quarry Bay via Aberdeen Tunnel) stop counts dynamically at boot
 async function discoverProbe69() {
   try {
-    const r = await fetch('https://data.etagmb.gov.hk/route/HKI/69', { cache: 'no-store' });
+    const r = await fetchWithTimeout('https://data.etagmb.gov.hk/route/HKI/69', 8000);
     if (!r.ok) return [];
     const j = await r.json();
     const normal = (j.data || []).find(x => /normal/i.test(x.description_en || '')) || (j.data || [])[0];
     if (!normal || !normal.route_id) return [];
     const out = [];
     for (const rseq of [1, 2]) {
-      const rs = await fetch(`https://data.etagmb.gov.hk/route-stop/${normal.route_id}/${rseq}`, { cache: 'no-store' });
+      const rs = await fetchWithTimeout(`https://data.etagmb.gov.hk/route-stop/${normal.route_id}/${rseq}`, 8000);
       if (!rs.ok) continue;
       const rj = await rs.json();
       const stops = (rj.data && rj.data.route_stops) || [];
@@ -88,24 +97,13 @@ function parseCorridorTd(xml) {
     if (vm && vm[1].trim().toUpperCase() !== 'Y') continue;
     const sm = block.match(/<speed>\s*([^<\s]+)\s*<\/speed>/i);
     const sp = sm ? parseFloat(sm[1]) : NaN;
-    if (!Number.isFinite(sp) || sp < 0) continue;
+    if (!Number.isFinite(sp) || sp <= 0) continue;
     sum += sp;
     validCount++;
     const idm = block.match(/<segment_id>\s*([^<\s]+)\s*<\/segment_id>/i);
     if (idm && TD_IDS.has(idm[1].trim())) segments[idm[1].trim()] = sp;
   }
   return validCount ? { date: dm ? dm[1].trim() : '', time: tm ? tm[1].trim() : '', avgKmh: Math.round((sum / validCount) * 10) / 10, validCount, segments } : null;
-}
-
-async function fetchWithTimeout(url, timeoutMs) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
-    return res;
-  } finally {
-    clearTimeout(t);
-  }
 }
 
 async function runSweep(allLanes) {
@@ -117,18 +115,26 @@ async function runSweep(allLanes) {
       const url = `https://data.etagmb.gov.hk/eta/route-stop/${lane.rid}/${lane.rseq}/${s}`;
       tasks.push(
         fetchWithTimeout(url, 8000)
-          .then(r => (r.ok ? r.json() : null))
-          .then(j => ({
-            route: lane.route, dir: lane.dir, rseq: lane.rseq, sseq: s,
-            genMs: j && j.generated_timestamp ? Date.parse(j.generated_timestamp) : null,
-            etas: (j && j.data && Array.isArray(j.data.eta))
-              ? j.data.eta.map(e => ({
-                  diff: e.diff,
-                  timestamp: e.timestamp,
-                  remarks_en: e.remarks_en || null
-                }))
-              : []
-          }))
+          .then(r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+          })
+          .then(j => {
+            const genMs = j && j.generated_timestamp ? Date.parse(j.generated_timestamp) : NaN;
+            return {
+              route: lane.route, dir: lane.dir, rseq: lane.rseq, sseq: s,
+              genMs: Number.isFinite(genMs) ? genMs : null,
+              etas: (j && j.data && Array.isArray(j.data.eta))
+                ? j.data.eta.map(e => ({
+                    diff: e.diff,
+                    timestamp: e.timestamp,
+                    remarks_en: e.remarks_en || null,
+                    remarks_tc: e.remarks_tc || null,
+                    remarks_sc: e.remarks_sc || null
+                  }))
+                : []
+            };
+          })
           .catch(() => ({ route: lane.route, dir: lane.dir, rseq: lane.rseq, sseq: s, genMs: null, etas: [], err: 1 }))
       );
     }
@@ -139,8 +145,14 @@ async function runSweep(allLanes) {
     .catch(() => null);
 
   const [results, trafficInfo] = await Promise.all([Promise.all(tasks), tdPromise]);
+  const coreResults = results.filter(r => r.route === '69X' || r.route === '58');
+  const coreErrs = coreResults.filter(r => r.err).length;
   const errs = results.filter(r => r.err).length;
-  const gpsRows = results.reduce((n, r) => n + r.etas.filter(e => !e.remarks_en).length, 0);
+  if (coreErrs > 5) {
+    console.warn(`[${hkt.date} ${hkt.time}] skipping degraded sweep (coreErrs=${coreErrs}/${coreResults.length})`);
+    return;
+  }
+  const gpsRows = results.reduce((n, r) => n + r.etas.filter(e => !e.remarks_en && !e.remarks_tc && !e.remarks_sc).length, 0);
 
   const logFile = path.join(OUT_DIR, `telemetry_${hkt.date}.jsonl`);
   fs.appendFileSync(logFile, JSON.stringify({ nowMs, hkt: hkt.time, results, trafficInfo }) + '\n');
