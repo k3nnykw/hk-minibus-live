@@ -909,4 +909,19 @@ test('STOPS 58_2 stop 10 ID matches live eGMB, late-locking 69X clears bay memor
     buses: [{ id: '58-out-1', route: '58', dir: 'out', pos: 3.0 }]
   }, t0 + 30000);
   assert.ok(mem58['58_out'], '58 bus 8.5m downstream (pos 3.0) must not suppress new Aberdeen bay arrival');
+
+  // Long first-leg lanes (69X_2 11m, 58_2 5.7m): any departing bus still on leg 0 (pos <= 1.0) must clear bay memory
+  const memIn = {
+    '69X_in': { route: '69X', forDir: 'in', place: 'Causeway Bay (Cannon St)', lat: 22.2807, lon: 114.1835, arrivedMs: t0 },
+    '58_in': { route: '58', forDir: 'in', place: 'Kennedy Town MTR', lat: 22.2814, lon: 114.1289, arrivedMs: t0 }
+  };
+  const clearedIn = MB.updateTerminusMemory(memIn, { polledMs: t0, buses: [] }, {
+    polledMs: t0 + 60000,
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 0.75 },
+      { id: '58-in-1', route: '58', dir: 'in', pos: 0.85 }
+    ]
+  }, t0 + 60000);
+  assert.equal(clearedIn['69X_in'], undefined, 'Departing 69X_in bus on leg 0 (pos 0.75) must clear Causeway Bay memory');
+  assert.equal(clearedIn['58_in'], undefined, 'Departing 58_in bus on leg 0 (pos 0.85) must clear Kennedy Town memory');
 });

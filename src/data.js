@@ -291,7 +291,7 @@ window.MBData = (() => {
         const deadKmh = entry.baseKmh * 0.85;
         const ratio = speedKmh >= deadKmh
           ? 1.0
-          : clamp(deadKmh / Math.max(speedKmh, 8), 1.0, 2.2);
+          : clamp(deadKmh / speedKmh, 1.0, 2.2);
         const extraMin = ((SEG_MIN[key] && SEG_MIN[key][segIdx]) || 1.2) * (ratio - 1);
         let level = 'ok';
         if ((speedKmh <= 16 && extraMin >= 2.5) || extraMin >= 6.0) level = 'jam';
@@ -611,15 +611,14 @@ window.MBData = (() => {
             let best = null, bestErr = Infinity;
             for (const pb of pList) {
               if (used.has(pb)) continue;
-              const bTs = Number(b.firstTs), pTs = Number(pb.firstTs);
-              const slipMs = (Number.isFinite(bTs) && Number.isFinite(pTs)) ? (bTs - pTs) : NaN;
+              const slipMs = (hasNum(b.firstTs) && hasNum(pb.firstTs)) ? (Number(b.firstTs) - Number(pb.firstTs)) : NaN;
               if (Number.isFinite(slipMs)) {
                 // Physical continuity window: bus either kept ETA (~0 slip), sped up slightly (-45s), or slipped later (+elapsed+95s)
                 if (slipMs < -45000 || slipMs > elapsedMs + 95000) continue;
                 const err = Math.abs(slipMs);
                 if (err < bestErr) { bestErr = err; best = pb; }
               } else {
-                const pd = Number(pb.diff);
+                const pd = hasNum(pb.diff) ? Number(pb.diff) : NaN;
                 if (!Number.isFinite(pd)) continue;
                 const err = Math.abs((b.diff - pd) * 60000);
                 if (err < bestErr) { bestErr = err; best = pb; }
@@ -628,12 +627,11 @@ window.MBData = (() => {
             if (!best) continue;
             used.add(best);
             if (!(b.diff >= 1)) continue;
-            const pd = Number(best.diff);
+            const pd = hasNum(best.diff) ? Number(best.diff) : NaN;
             const dd = Number.isFinite(pd) ? (b.diff - pd) : 0;
             if (!(dd >= 0) || dd > 1.5) continue;
-            const bTs = Number(b.firstTs), pTs = Number(best.firstTs);
-            if (Number.isFinite(bTs) && Number.isFinite(pTs)) {
-              const slipMs = bTs - pTs;
+            if (hasNum(b.firstTs) && hasNum(best.firstTs)) {
+              const slipMs = Number(b.firstTs) - Number(best.firstTs);
               if (slipMs < Math.max(25000, elapsedMs * 0.65) || slipMs > elapsedMs + 95000) continue;
             }
             b.slow = true;
@@ -914,7 +912,7 @@ window.MBData = (() => {
     const stopList = STOPS[key] || [];
     const termName = stopList.length ? stopList[0].short : '';
     const routeZones = (Array.isArray(ds.slowZones) ? ds.slowZones : [])
-      .filter(z => z && z.route === route && z.dir === dir && Number(z.segStart) < stopIdx);
+      .filter(z => z && z.route === route && z.dir === dir && hasNum(z.segStart) && Number(z.segStart) < stopIdx);
     const zonePlace = routeZones.length && routeZones[0].place ? routeZones[0].place : '';
     const loop = arr.filter(x => x.role === 'loop');
     const tdCorridor = (ds.tdTraffic && ds.tdTraffic.routeCorridors && ds.tdTraffic.routeCorridors[route]) || null;
@@ -975,12 +973,12 @@ window.MBData = (() => {
     }
 
     if (bunchedCount >= 2) {
-      const hasSlow = arr.some(x => x.slow);
+      const hasSlow = direct.some(x => x.slow) || turn.some(x => x.slow);
       const slowZone = routeZones[0];
       let title = 'Rush-hour bus bunching detected';
       if (hasSlow) {
         if (slowZone && zonePlace) title = `Rush-hour bunching + slow traffic near ${zonePlace}`;
-        else if (Array.isArray(ds.slowZones) && ds.slowZones.length) title = `Rush-hour bunching + slower traffic ahead`;
+        else if (routeZones.length > 0 || turn.some(x => x.slow)) title = `Rush-hour bunching + slower traffic ahead`;
       }
       return {
         kind: 'warn',
@@ -1024,7 +1022,7 @@ window.MBData = (() => {
     const isDepartingBay = (route, forDir) => {
       const depKey = laneKey(route, forDir);
       return currBuses.some(b => b && b.route === route && b.dir === forDir &&
-        hasNum(b.pos) && driveMinutes(depKey, 0, Number(b.pos)) <= 4.5);
+        hasNum(b.pos) && (Number(b.pos) <= 1.0 || driveMinutes(depKey, 0, Number(b.pos)) <= 4.5));
     };
 
     // Carry forward unexpired entries, clearing immediately on a departing bus

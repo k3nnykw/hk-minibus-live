@@ -165,8 +165,22 @@ console.log(`Telemetry logger started: ${allLanes.map(l => `${l.route}_${l.rseq}
 
 const stopAt = Date.now() + MAX_HOURS * 3600000;
 let running = true;
-process.on('SIGINT', () => { running = false; });
-process.on('SIGTERM', () => { running = false; });
+let sleepTimer = null;
+let sleepResolve = null;
+function interruptibleSleep(ms) {
+  return new Promise(resolve => {
+    if (!running) return resolve();
+    sleepResolve = resolve;
+    sleepTimer = setTimeout(() => { sleepTimer = null; sleepResolve = null; resolve(); }, ms);
+  });
+}
+function requestStop() {
+  running = false;
+  if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = null; }
+  if (sleepResolve) { const r = sleepResolve; sleepResolve = null; r(); }
+}
+process.on('SIGINT', requestStop);
+process.on('SIGTERM', requestStop);
 
 while (running && Date.now() < stopAt) {
   const hkt = hktParts(Date.now());
@@ -176,10 +190,10 @@ while (running && Date.now() < stopAt) {
     } catch (err) {
       console.error(`[${hkt.date} ${hkt.time}] sweep error:`, err && err.message ? err.message : err);
     }
-    await new Promise(r => setTimeout(r, INTERVAL_S * 1000));
+    if (running) await interruptibleSleep(INTERVAL_S * 1000);
   } else {
     console.log(`[${hkt.date} ${hkt.time}] outside HK service window (05:55-00:45 HKT), sleeping 5m...`);
-    await new Promise(r => setTimeout(r, 300000));
+    if (running) await interruptibleSleep(300000);
   }
 }
 console.log('Telemetry logger exited cleanly.');

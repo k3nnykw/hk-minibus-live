@@ -156,7 +156,7 @@ function evaluateEngine(MB, sweeps) {
         const termObs = (b.observations || []).find(o => o.seq === 8);
         if (termObs) {
           const ev = MB.evaluateBusForStop(b, '69X', 'out', 3, ds.tdTraffic);
-          const obsTermMin = Math.max(0, (termObs.ts - sw.nowMs) / 60000);
+          const obsTermMin = Number.isFinite(termObs.remMin) ? termObs.remMin : Math.max(0, (termObs.ts - sw.nowMs) / 60000);
           if (ev) turnTermGaps.push(ev.sortMin - (obsTermMin + REF_CYB_TO_P2 + 2.5));
         }
       }
@@ -164,7 +164,7 @@ function evaluateEngine(MB, sweeps) {
         const endObs = (b.observations || []).find(o => o.seq === 14);
         if (endObs) {
           const ev = MB.evaluateBusForStop(b, '69X', 'out', 3, ds.tdTraffic);
-          const obsEndMin = Math.max(0, (endObs.ts - sw.nowMs) / 60000);
+          const obsEndMin = Number.isFinite(endObs.remMin) ? endObs.remMin : Math.max(0, (endObs.ts - sw.nowMs) / 60000);
           const tdRetExtra = Math.max(0, sumSegs(MB, '69X_2', 0, 7, ds.tdTraffic) - sumSegs(MB, '69X_2', 0, 7, null));
           if (ev) loopEndErrs.push(ev.sortMin - (obsEndMin + REF_69X_RET + tdRetExtra + REF_CYB_TO_P2 + 4.5));
         }

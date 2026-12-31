@@ -100,8 +100,10 @@ function collectSamples(list, allSweeps, lagMs) {
     }
 
     // 2. First-leg (segIdx === 0) eGMB baseline delta from seq 1 -> seq 2 Scheduled trips
+    // Constrained tightly around SEG_MIN[key][0] to avoid cross-trip mismatches
     for (const lane of MB.LANES) {
       const key = MB.laneKey(lane.route, lane.dir);
+      const base0 = (MB.SEG_MIN[key] && MB.SEG_MIN[key][0]) || 2.0;
       const r1 = core.find(r => r.route === lane.route && r.rseq === lane.rseq && r.sseq === 1);
       const r2 = core.find(r => r.route === lane.route && r.rseq === lane.rseq && r.sseq === 2);
       const s1 = (r1?.etas || []).filter(e => e.remarks_en === 'Scheduled');
@@ -109,15 +111,19 @@ function collectSamples(list, allSweeps, lagMs) {
       if (!s1.length || !s2.length) continue;
       for (const a of s1) {
         const t0 = Date.parse(a.timestamp);
-        const match = s2.find(b => {
+        if (!Number.isFinite(t0)) continue;
+        let bestD = null, bestErr = Infinity;
+        for (const b of s2) {
           const d = (Date.parse(b.timestamp) - t0) / 60000;
-          return d > 0.2 && d < 25;
-        });
-        if (match) {
-          const dtMin = (Date.parse(match.timestamp) - t0) / 60000;
+          if (d >= base0 * 0.5 && d <= base0 * 2.5) {
+            const err = Math.abs(d - base0);
+            if (err < bestErr) { bestErr = err; bestD = d; }
+          }
+        }
+        if (bestD != null) {
           const tdDef = MB.TD_SEGMENTS[key] && MB.TD_SEGMENTS[key][0];
           const vH = tdDef ? harmonicSpeed(tdSegs, tdDef.ids) : null;
-          ((segSamples[key] ||= {})[0] ||= []).push({ dtMin, vH });
+          ((segSamples[key] ||= {})[0] ||= []).push({ dtMin: bestD, vH });
           break;
         }
       }
@@ -126,10 +132,25 @@ function collectSamples(list, allSweeps, lagMs) {
   return segSamples;
 }
 
+const allBaseSamples = collectSamples(sweeps, sweeps, 0);
+console.log('=== EMPIRICAL SEG_MIN MEDIANS (ALL 43 LEGS) ===');
+for (const lane of MB.LANES) {
+  const key = MB.laneKey(lane.route, lane.dir);
+  const segs = MB.SEG_MIN[key] || [];
+  const fitted = segs.map((cur, i) => {
+    const arr = (allBaseSamples[key]?.[i] || []).map(x => x.dtMin);
+    const med = median(arr);
+    return med != null ? `${med.toFixed(1)}(n=${arr.length})` : `${cur.toFixed(1)}*`;
+  });
+  console.log(`  ${key}: [${fitted.join(', ')}]`);
+}
+console.log('');
+
 for (const [lagLabel, lagMs] of [['lag=0m (live TD)', 0], ['lag=+5m (compensated TD)', 300000]]) {
-  const trSamples = collectSamples(train, sweeps, lagMs);
-  const teSamples = collectSamples(holdout, sweeps, lagMs);
-  console.log(`=== PER-SEGMENT TD WEIGHTS (${lagLabel}) ===`);
+  // Prevent train/holdout leakage: train only looks up TD snapshots within train!
+  const trSamples = collectSamples(train, train, lagMs);
+  const teSamples = collectSamples(holdout, holdout, lagMs);
+  console.log(`=== PER-SEGMENT TD WEIGHTS (${lagLabel}, 85% deadband hinge) ===`);
   for (const key of Object.keys(MB.TD_SEGMENTS)) {
     const defs = MB.TD_SEGMENTS[key];
     for (const segStr of Object.keys(defs)) {
@@ -141,11 +162,12 @@ for (const [lagLabel, lagMs] of [['lag=0m (live TD)', 0], ['lag=+5m (compensated
         continue;
       }
       const v0 = percentile(tr.map(x => x.vH), 0.85);
-      const freeFlow = tr.filter(x => x.vH >= v0 * 0.85).map(x => x.dtMin);
+      const deadKmh = v0 * 0.85;
+      const freeFlow = tr.filter(x => x.vH >= deadKmh).map(x => x.dtMin);
       const T0 = median(freeFlow.length >= 5 ? freeFlow : tr.map(x => x.dtMin));
       let num = 0, den = 0;
       for (const s of tr) {
-        const x = Math.max(0, v0 / Math.max(s.vH, 5) - 1);
+        const x = s.vH >= deadKmh ? 0 : Math.min(1.2, deadKmh / Math.max(s.vH, 5) - 1);
         const y = s.dtMin / T0 - 1;
         num += x * y;
         den += x * x;
@@ -153,7 +175,8 @@ for (const [lagLabel, lagMs] of [['lag=0m (live TD)', 0], ['lag=+5m (compensated
       const alpha = den > 1e-4 ? Math.max(0, Math.min(1.5, num / den)) : 0;
       const maeStatic = te.length ? te.reduce((s, o) => s + Math.abs(T0 - o.dtMin), 0) / te.length : null;
       const maeWeighted = te.length ? te.reduce((s, o) => {
-        const pred = T0 * (1 + alpha * Math.max(0, v0 / Math.max(o.vH, 5) - 1));
+        const x = o.vH >= deadKmh ? 0 : Math.min(1.2, deadKmh / Math.max(o.vH, 5) - 1);
+        const pred = T0 * (1 + alpha * x);
         return s + Math.abs(pred - o.dtMin);
       }, 0) / te.length : null;
       console.log(
