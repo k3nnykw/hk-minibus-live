@@ -55,7 +55,7 @@ window.MBData = (() => {
       { seq: 7, id: 20002491, lat: 22.25986, lon: 114.13255, name: 'Cyberport 3', short: 'Cyberport 3' },
       { seq: 8, id: 20002492, lat: 22.25668, lon: 114.13280, name: 'Cyberport Rd (Phase 2)', short: 'Phase 2', home: true },
       { seq: 9, id: 20004115, lat: 22.25474, lon: 114.13364, name: 'Bel-Air on the Peak', short: 'Bel-Air Peak' },
-      { seq: 10, id: 20000091, lat: 22.24936, lon: 114.14856, name: 'Tin Wan', short: 'Tin Wan' },
+      { seq: 10, id: 20000370, lat: 22.24936, lon: 114.14856, name: 'Tin Wan', short: 'Tin Wan' },
       { seq: 11, id: 20000326, lat: 22.24776, lon: 114.15558, name: 'Aberdeen (Wu Nam St)', short: 'Aberdeen' }
     ]
   };
@@ -68,12 +68,13 @@ window.MBData = (() => {
     '58_2': [[22.28136,114.12892],[22.28113,114.12883],[22.28146,114.12817],[22.28128,114.12708],[22.28237,114.12686],[22.28092,114.11968],[22.27983,114.11814],[22.27723,114.11718],[22.27543,114.11758],[22.27421,114.11835],[22.27327,114.11914],[22.27285,114.12029],[22.2722,114.121],[22.27203,114.12191],[22.27231,114.12359],[22.27317,114.12644],[22.27317,114.1269],[22.27183,114.12504],[22.27088,114.12358],[22.26976,114.12381],[22.26609,114.12643],[22.2632,114.1265],[22.26181,114.12835],[22.26153,114.13026],[22.26089,114.13135],[22.25981,114.13246],[22.25825,114.133],[22.2567,114.13272],[22.25368,114.13196],[22.25295,114.13235],[22.25282,114.13299],[22.25315,114.13357],[22.25474,114.13371],[22.25637,114.13372],[22.25678,114.13417],[22.25635,114.13448],[22.2559,114.13563],[22.25502,114.13616],[22.25352,114.13815],[22.2534,114.13874],[22.2537,114.13921],[22.25297,114.14003],[22.25204,114.14088],[22.25019,114.14148],[22.24952,114.14215],[22.24915,114.14358],[22.2498,114.14721],[22.24931,114.14852],[22.2487,114.14953],[22.2476,114.15449],[22.24776,114.15566]]
   };
 
-  // Baseline normal segment drive times (minutes), segment i connects stop index i -> i+1
+  // Calibrated baseline normal segment drive times (minutes), segment i connects stop index i -> i+1
+  // Derived from live HK eGMB daytime telemetry across all 47 stops (Dec 2026)
   const SEG_MIN = {
-    '69X_1': [0.5, 0.5, 0.5, 1.0, 1.8, 2.2, 0.6, 1.1, 2.5, 4.0, 0.7, 1.4, 2.0],
-    '69X_2': [7.0, 0.6, 0.7, 0.7, 3.4, 1.4, 1.5],
-    '58_1':  [0.9, 1.1, 3.0, 0.9, 0.7, 1.3, 2.2, 0.6, 0.6, 1.3, 1.3, 2.3, 2.0],
-    '58_2':  [3.8, 0.8, 1.0, 2.4, 0.5, 0.4, 0.6, 1.1, 2.3, 1.6]
+    '69X_1': [1.4, 0.4, 0.7, 1.2, 2.8, 2.1, 0.5, 1.0, 3.2, 7.1, 0.7, 1.9, 2.2],
+    '69X_2': [11.0, 0.5, 0.5, 0.9, 3.6, 1.8, 2.1],
+    '58_1':  [4.0, 0.9, 3.6, 1.1, 0.7, 1.3, 2.6, 0.9, 0.5, 1.6, 1.2, 3.4, 1.4],
+    '58_2':  [5.7, 0.8, 1.1, 2.5, 0.7, 0.4, 0.7, 1.3, 2.7, 1.4]
   };
 
   // HK TD road detector segments mapped onto each lane leg
@@ -138,6 +139,10 @@ window.MBData = (() => {
   function hktHHMM(ms) {
     const d = new Date(ms + 8 * 3600 * 1000);
     return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+  }
+
+  function hasNum(v) {
+    return v != null && v !== '' && Number.isFinite(Number(v));
   }
 
   function clamp(v, lo, hi) {
@@ -247,7 +252,7 @@ window.MBData = (() => {
       const valid = vm ? vm[1].trim().toUpperCase() : 'Y';
       const sm = block.match(/<speed>\s*([^<\s]+)\s*<\/speed>/i);
       const sp = sm ? parseFloat(sm[1]) : NaN;
-      if (valid === 'Y' && isFinite(sp) && sp >= 0) {
+      if (valid === 'Y' && isFinite(sp) && sp > 0) {
         sum += sp;
         validCount++;
         const idm = block.match(/<segment_id>\s*([^<\s]+)\s*<\/segment_id>/i);
@@ -273,18 +278,23 @@ window.MBData = (() => {
       for (const segIdxStr of Object.keys(def)) {
         const segIdx = Number(segIdxStr);
         const entry = def[segIdxStr];
-        let sum = 0, count = 0;
+        let invSum = 0, count = 0;
         for (const id of entry.ids) {
           if (!Object.prototype.hasOwnProperty.call(segs, id)) continue;
           const v = Number(segs[id]);
-          if (isFinite(v) && v >= 0) { sum += v; count++; }
+          if (isFinite(v) && v > 0) { invSum += 1 / Math.max(v, 5); count++; }
         }
         if (!count) continue;
-        const speedKmh = sum / count;
-        const ratio = clamp(entry.baseKmh / Math.max(speedKmh, 8), 1.0, 1.8);
+        // Harmonic mean preserves portal bottlenecks (physically exact for segment travel time)
+        const speedKmh = count / invSum;
+        // Continuous deadband hinge at 85% of baseKmh (zero step jump, no free-flow inflation)
+        const deadKmh = entry.baseKmh * 0.85;
+        const ratio = speedKmh >= deadKmh
+          ? 1.0
+          : clamp(deadKmh / speedKmh, 1.0, 2.2);
         const extraMin = ((SEG_MIN[key] && SEG_MIN[key][segIdx]) || 1.2) * (ratio - 1);
         let level = 'ok';
-        if ((speedKmh <= 18 && extraMin >= 2.5) || extraMin >= 3.0) level = 'jam';
+        if ((speedKmh <= 16 && extraMin >= 2.5) || extraMin >= 6.0) level = 'jam';
         else if ((speedKmh <= 28 && extraMin >= 0.8) || extraMin >= 1.2) level = 'warn';
         const info = { speedKmh, ratio, extraMin, level, label: entry.label };
         lm[segIdx] = info;
@@ -347,6 +357,7 @@ window.MBData = (() => {
       const key = `${route}_${rseq}`;
       const bucket = byLane[key] || (byLane[key] = {});
       const slot = bucket[sseq] || (bucket[sseq] = { gps: [] });
+      const refMs = hasNum(item.genMs) ? Number(item.genMs) : nowMs;
       const etas = Array.isArray(item.etas) ? item.etas : [];
       for (const e of etas) {
         if (!e) continue;
@@ -356,8 +367,13 @@ window.MBData = (() => {
         const diff = Number(e.diff);
         if (!Number.isFinite(diff) || diff < -1) continue;
         const parsed = e.timestamp ? Date.parse(e.timestamp) : NaN;
-        const ts = Number.isFinite(parsed) ? parsed : nowMs + Math.max(0, diff) * 60000;
-        slot.gps.push({ diff, ts, timestamp: e.timestamp || '' });
+        const ts = Number.isFinite(parsed) ? parsed : refMs + Math.max(0, diff) * 60000;
+        const rawRem = (ts - refMs) / 60000;
+        // Use exact sub-minute (ts - refMs) when consistent with eGMB's rounded diff (guards synthetic fixtures)
+        const remMin = (Number.isFinite(parsed) && Math.abs(rawRem - diff) <= 1.0)
+          ? Math.max(0, rawRem)
+          : Math.max(0, diff);
+        slot.gps.push({ diff, remMin, ts, timestamp: e.timestamp || '' });
       }
     }
 
@@ -375,42 +391,88 @@ window.MBData = (() => {
         const slot = bucket[s];
         const cur = slot ? slot.gps : [];
         if (!cur.length) continue;
-        const usedThisStop = new Set();
-        let newIdx = 0;
 
-        for (let ci = 0; ci < cur.length; ci++) {
-          const row = cur[ci];
-          // A physical bus already tracked at an earlier stop continues here when its
-          // arrival timestamp advanced by roughly the baseline segment drive time.
-          const candidates = [];
-          for (const b of active) {
-            if (usedThisStop.has(b) || b.lastSeq >= s) continue;
+        // Order-preserving minimum-cost DP matching: prevents bus-identity swaps across stops!
+        const elig = active
+          .filter(b => b.lastSeq < s)
+          .sort((a, b) => (a.lastTs + driveMinutes(key, a.lastSeq - 1, s - 1) * 60000) - (b.lastTs + driveMinutes(key, b.lastSeq - 1, s - 1) * 60000));
+        const M = elig.length;
+        const K = cur.length;
+        const matchedRowToBus = new Map();
+
+        if (M > 0 && K > 0) {
+          // Strictly above any feasible matchCost so severe jams within maxErr still stitch instead of splitting
+          const UNMATCH_ROW_PEN = 5e6;
+          const INF = 1e15;
+          const dp = Array.from({ length: M + 1 }, () => new Float64Array(K + 1).fill(INF));
+          const choice = Array.from({ length: M + 1 }, () => new Uint8Array(K + 1));
+          for (let i = 0; i <= M; i++) dp[i][0] = 0;
+          for (let j = 1; j <= K; j++) { dp[0][j] = j * UNMATCH_ROW_PEN; choice[0][j] = 2; }
+
+          for (let i = 1; i <= M; i++) {
+            const b = elig[i - 1];
+            const gapStops = s - b.lastSeq;
             const expectedMs = driveMinutes(key, b.lastSeq - 1, s - 1) * 60000;
-            const dt = row.ts - b.lastTs;
-            if (dt < Math.max(10000, expectedMs * 0.4) || dt > Math.max(480000, expectedMs * 3.5)) continue;
-            candidates.push({ b, err: Math.abs(dt - expectedMs) });
+            const minDt = Math.max(8000, expectedMs * 0.42);
+            const maxDt = Math.max(480000, expectedMs * 3.2);
+            const maxErr = Math.max(300000, expectedMs * 2.2);
+            for (let j = 1; j <= K; j++) {
+              // Option 1: skip bus i at stop s (e.g. bus fell off 3-ETA cap)
+              let best = dp[i - 1][j];
+              let bestAct = 1;
+              // Option 2: leave cur[j-1] unmatched (spawn new bus)
+              const optNew = dp[i][j - 1] + UNMATCH_ROW_PEN;
+              if (optNew < best) { best = optNew; bestAct = 2; }
+              // Option 3: match bus i -> cur[j-1] if physically plausible
+              const dt = cur[j - 1].ts - b.lastTs;
+              const err = Math.abs(dt - expectedMs);
+              if (dt >= minDt && dt <= maxDt && err <= maxErr) {
+                const matchCost = err + (gapStops - 1) * 35000;
+                const optMatch = dp[i - 1][j - 1] + matchCost;
+                if (optMatch < best) { best = optMatch; bestAct = 3; }
+              }
+              dp[i][j] = best;
+              choice[i][j] = bestAct;
+            }
           }
-          if (candidates.length) {
-            candidates.sort((x, y) => (x.err - y.err) || (y.b.lastSeq - x.b.lastSeq));
-            const b = candidates[0].b;
-            usedThisStop.add(b);
-            b.lastSeq = s;
-            b.lastTs = row.ts;
-            b.latestDiff = row.diff;
-            b.observations.push({ seq: s, ts: row.ts, diff: row.diff });
-            // Keep b.pos anchored to firstSeq (where the bus is approaching the rider)
+          // Backtrack optimal monotonic assignment
+          let i = M, j = K;
+          while (i > 0 && j > 0) {
+            const act = choice[i][j];
+            if (act === 3) {
+              matchedRowToBus.set(j - 1, elig[i - 1]);
+              i--; j--;
+            } else if (act === 2) {
+              j--;
+            } else {
+              i--;
+            }
+          }
+        }
+
+        let sameSegPrevPos = null;
+        for (let ci = 0; ci < K; ci++) {
+          const row = cur[ci];
+          const matched = matchedRowToBus.get(ci);
+          if (matched) {
+            matched.lastSeq = s;
+            matched.lastTs = row.ts;
+            matched.latestDiff = row.diff;
+            matched.observations.push({ seq: s, ts: row.ts, diff: row.diff, remMin: row.remMin });
           } else {
             const base = s - 2;
-            const segMin = (SEG_MIN[key] && SEG_MIN[key][base]) || 3;
-            const frac = clamp(1 - row.diff / Math.max(segMin, 1.5), 0.12, 0.88);
-            let pos = base + frac - newIdx * 0.16;
-            pos = Math.max(base + 0.08, pos);
-            newIdx++;
+            const segMin = (SEG_MIN[key] && SEG_MIN[key][base]) || 2.0;
+            const frac = clamp(1 - row.remMin / Math.max(segMin, 0.4), 0.04, 0.96);
+            let pos = base + frac;
+            if (sameSegPrevPos != null && pos >= sameSegPrevPos - 0.015) {
+              pos = Math.max(base + 0.02, sameSegPrevPos - 0.03);
+            }
+            sameSegPrevPos = pos;
             active.push({
               route: lane.route, dir: lane.dir,
-              firstSeq: s, firstDiff: row.diff, firstTs: row.ts,
+              firstSeq: s, firstDiff: row.diff, firstRemMin: row.remMin, firstTs: row.ts,
               lastSeq: s, lastTs: row.ts, latestDiff: row.diff, pos,
-              observations: [{ seq: s, ts: row.ts, diff: row.diff }]
+              observations: [{ seq: s, ts: row.ts, diff: row.diff, remMin: row.remMin }]
             });
           }
         }
@@ -516,20 +578,18 @@ window.MBData = (() => {
       }
     }
 
-    // Flag buses of the affected lane approaching or inside a live slow zone
+    // Attach lane-local GPS slow zones strictly ahead of bus.pos so upstream stops stay clean
     for (const b of buses) {
-      for (const z of slowZones) {
-        if (z.route === b.route && z.dir === b.dir && b.pos <= z.segEnd + 0.5) {
-          b.slow = true;
-          break;
-        }
-      }
+      b.gpsSlowZones = slowZones.filter(z => z.route === b.route && z.dir === b.dir && b.pos < z.segEnd);
+      if (b.gpsSlowZones.length) b.slow = true;
     }
 
-    // Cross-poll stuck-bus detection: ETA failed to drop at the same physical stop
+    // Cross-poll stuck-bus detection: match ALL buses at same firstSeq (incl. diff===0) first so
+    // fast-moving trailing buses never steal a leading bus's prior record!
     const prevDs = opts.prevDataset;
     if (prevDs && Array.isArray(prevDs.buses) && Number.isFinite(prevDs.polledMs)) {
       const elapsedSec = (nowMs - prevDs.polledMs) / 1000;
+      const elapsedMs = nowMs - prevDs.polledMs;
       if (elapsedSec >= 35 && elapsedSec <= 180) {
         const prevGroups = {};
         for (const pb of prevDs.buses) {
@@ -537,34 +597,43 @@ window.MBData = (() => {
           const gk = `${pb.route}_${pb.dir}_${pb.firstSeq}`;
           (prevGroups[gk] || (prevGroups[gk] = [])).push(pb);
         }
-        const usedPrev = {};
+        const currGroups = {};
         for (const b of buses) {
-          if (!(b.diff >= 1)) continue;
           const gk = `${b.route}_${b.dir}_${b.firstSeq}`;
-          const group = prevGroups[gk];
-          if (!group || !group.length) continue;
-          const used = usedPrev[gk] || (usedPrev[gk] = new Set());
-          let best = null, bestErr = Infinity;
-          for (const pb of group) {
-            if (used.has(pb)) continue;
-            const pd = Number(pb.diff);
-            if (!Number.isFinite(pd)) continue;
-            const dd = b.diff - pd;
-            if (!(dd >= 0) || dd > 1.5) continue;
-            const bTs = Number(b.firstTs), pTs = Number(pb.firstTs);
-            let err;
-            if (Number.isFinite(bTs) && Number.isFinite(pTs)) {
-              const elapsedMs = nowMs - prevDs.polledMs;
-              const slipMs = bTs - pTs;
-              if (slipMs < Math.max(25000, elapsedMs * 0.6) || slipMs > elapsedMs + 95000) continue;
-              err = Math.abs(slipMs - elapsedMs);
-            } else {
-              err = dd * 60000;
+          (currGroups[gk] || (currGroups[gk] = [])).push(b);
+        }
+        for (const gk of Object.keys(currGroups)) {
+          const cList = currGroups[gk].slice().sort((a, b) => (a.firstTs || 0) - (b.firstTs || 0));
+          const pList = (prevGroups[gk] || []).slice().sort((a, b) => (a.firstTs || 0) - (b.firstTs || 0));
+          if (!pList.length) continue;
+          const used = new Set();
+          for (const b of cList) {
+            let best = null, bestErr = Infinity;
+            for (const pb of pList) {
+              if (used.has(pb)) continue;
+              const slipMs = (hasNum(b.firstTs) && hasNum(pb.firstTs)) ? (Number(b.firstTs) - Number(pb.firstTs)) : NaN;
+              if (Number.isFinite(slipMs)) {
+                // Physical continuity window: bus either kept ETA (~0 slip), sped up slightly (-45s), or slipped later (+elapsed+95s)
+                if (slipMs < -45000 || slipMs > elapsedMs + 95000) continue;
+                const err = Math.abs(slipMs);
+                if (err < bestErr) { bestErr = err; best = pb; }
+              } else {
+                const pd = hasNum(pb.diff) ? Number(pb.diff) : NaN;
+                if (!Number.isFinite(pd)) continue;
+                const err = Math.abs((b.diff - pd) * 60000);
+                if (err < bestErr) { bestErr = err; best = pb; }
+              }
             }
-            if (err < bestErr) { bestErr = err; best = pb; }
-          }
-          if (best) {
+            if (!best) continue;
             used.add(best);
+            if (!(b.diff >= 1)) continue;
+            const pd = hasNum(best.diff) ? Number(best.diff) : NaN;
+            const dd = Number.isFinite(pd) ? (b.diff - pd) : 0;
+            if (!(dd >= 0) || dd > 1.5) continue;
+            if (hasNum(b.firstTs) && hasNum(best.firstTs)) {
+              const slipMs = Number(b.firstTs) - Number(best.firstTs);
+              if (slipMs < Math.max(25000, elapsedMs * 0.65) || slipMs > elapsedMs + 95000) continue;
+            }
             b.slow = true;
             b.stalled = true;
           }
@@ -651,7 +720,8 @@ window.MBData = (() => {
             if (!res || !res.ok) throw new Error(`Live feed HTTP ${res ? res.status : 'ERR'} (${lane.route} seq ${s})`);
             const json = await res.json();
             const etas = (json && json.data && Array.isArray(json.data.eta)) ? json.data.eta : [];
-            return { route: lane.route, dir: lane.dir, rseq: lane.rseq, sseq: s, etas };
+            const genMs = json && json.generated_timestamp ? Date.parse(json.generated_timestamp) : NaN;
+            return { route: lane.route, dir: lane.dir, rseq: lane.rseq, sseq: s, genMs: Number.isFinite(genMs) ? genMs : null, etas };
           })());
         }
       }
@@ -685,35 +755,47 @@ window.MBData = (() => {
     const tIdx = clamp(Number(targetIdx) || 0, 0, targetStops.length - 1);
     const targetName = targetStops[tIdx].short;
 
+    function obsMinutes(o) {
+      if (o && hasNum(o.remMin)) return Math.max(0, Number(o.remMin));
+      return Math.max(0, Number(o && o.diff) || 0);
+    }
+
+    function findAnchorObs(obsList, maxSeq) {
+      let best = null;
+      for (const o of obsList) {
+        if (!o || !hasNum(o.seq) || (!hasNum(o.remMin) && !hasNum(o.diff))) continue;
+        const sq = Number(o.seq);
+        if (sq <= maxSeq && (!best || sq > Number(best.seq))) best = o;
+      }
+      return best;
+    }
+
     // Same direction & upstream of target stop -> Direct GPS!
     if (bus.dir === targetDir && bus.pos <= tIdx) {
       const obsList = Array.isArray(bus.observations) ? bus.observations : [];
       let mins;
       if (obsList.length) {
-        const exact = obsList.find(o => o && Number(o.seq) === tIdx + 1 && Number.isFinite(Number(o.diff)));
-        if (exact) {
-          mins = Math.max(0, Number(exact.diff));
+        const anchor = findAnchorObs(obsList, tIdx + 1);
+        if (anchor && Number(anchor.seq) === tIdx + 1) {
+          mins = obsMinutes(anchor);
+        } else if (anchor) {
+          mins = obsMinutes(anchor) + driveMinutes(busKey, Number(anchor.seq) - 1, tIdx, tdTraffic);
         } else {
-          let anchor = null;
-          for (const o of obsList) {
-            if (!o || !Number.isFinite(Number(o.seq)) || !Number.isFinite(Number(o.diff))) continue;
-            if (Number(o.seq) <= tIdx + 1 && (!anchor || Number(o.seq) > Number(anchor.seq))) anchor = o;
-          }
-          if (anchor) {
-            mins = Math.max(0, Number(anchor.diff)) + driveMinutes(busKey, Number(anchor.seq) - 1, tIdx, tdTraffic);
-          } else {
-            mins = driveMinutes(busKey, bus.pos, tIdx, tdTraffic);
-          }
+          mins = driveMinutes(busKey, bus.pos, tIdx, tdTraffic);
         }
       } else {
         mins = driveMinutes(busKey, bus.pos, tIdx, tdTraffic);
       }
+      // Scope GPS slowness strictly to segments upstream of target stop (never let downstream jams pollute upstream stops)
+      const isSlowUpstream = !!bus.stalled || (Array.isArray(bus.gpsSlowZones)
+        ? bus.gpsSlowZones.some(z => z.segStart < tIdx && z.segEnd > bus.pos)
+        : !!bus.slow);
       const stopsAway = Math.max(1, tIdx - Math.floor(bus.pos));
       const rounded = Math.round(mins);
-      const conf = bus.bunched ? 'med' : (bus.slow || bus.stalled ? 'med' : 'high');
+      const conf = bus.bunched ? 'med' : (isSlowUpstream ? 'med' : 'high');
       const confLabel = bus.stalled
         ? ('Medium · Stuck' + (bus.bunched ? ' + Bunched' : ''))
-        : (bus.bunched ? 'Medium · Bunched' : (bus.slow ? 'Medium · Slow' : 'High'));
+        : (bus.bunched ? 'Medium · Bunched' : (isSlowUpstream ? 'Medium · Slow' : 'High'));
       const etaLabel = rounded <= 0 ? 'Arriving' : (conf === 'high' ? `${rounded} min` : `~${Math.max(1, rounded - 1)}–${rounded + 1} min`);
       const shortEta = rounded <= 0 ? 'Arriving' : (conf === 'high' ? `${rounded}m` : `~${Math.max(1, rounded - 1)}–${rounded + 1}m`);
       const tdDelay = tdDelayBetween(busKey, bus.pos, tIdx, tdTraffic);
@@ -726,30 +808,35 @@ window.MBData = (() => {
         ? `Bus appears stuck in traffic — ETA has not dropped (${stopsAway} stop${stopsAway > 1 ? 's' : ''} from ${targetName})`
         : (bus.bunched
           ? `Confirmed on the way (${stopsAway} stop${stopsAway > 1 ? 's' : ''} away), running closely with another minibus`
-          : (bus.slow
+          : (isSlowUpstream
             ? `Confirmed on the way (${stopsAway} stop${stopsAway > 1 ? 's' : ''} away), moving through slower traffic`
             : `Already on your side of the road — ${stopsAway} stop${stopsAway > 1 ? 's' : ''} from ${targetName}`));
       return {
         bus, role: 'direct', sortMin: mins, etaLabel, shortEta, conf, confLabel,
         delayLevel, delayTag,
-        where: bus.where, why, stopsAway, bunched: !!bus.bunched, slow: !!bus.slow, stalled: !!bus.stalled
+        where: bus.where, why, stopsAway, bunched: !!bus.bunched, slow: isSlowUpstream, stalled: !!bus.stalled
       };
     }
 
-    // Opposite direction -> Turnaround extrapolation
+    // Opposite direction -> Turnaround extrapolation anchored to live eGMB terminus GPS ETA when observed
     if (bus.dir !== targetDir) {
-      const toTerm = driveMinutes(busKey, bus.pos, busStops.length - 1, tdTraffic);
-      const fromTermToTarget = driveMinutes(targetKey, 0, tIdx, tdTraffic);
-      const lo = Math.max(2, Math.round(toTerm + 1 + fromTermToTarget));
-      const hi = Math.max(lo + 2, Math.round(toTerm + 4 + fromTermToTarget + (bus.slow ? 1.5 : 0)));
-      const termName = targetStops[0].short;
-      const conf = (bus.bunched || bus.slow || bus.stalled) ? 'low' : 'med';
-      const confLabel = bus.stalled
-        ? ('Low · Stuck' + (bus.bunched ? ' + Bunched' : ''))
-        : (bus.bunched ? 'Low · Bunched' : (bus.slow ? 'Low · Slow' : 'Medium'));
-      const toTermMin = Math.max(1, Math.round(toTerm));
+      const obsList = Array.isArray(bus.observations) ? bus.observations : [];
+      const furthestObs = findAnchorObs(obsList, busStops.length);
       const d1 = tdDelayBetween(busKey, bus.pos, busStops.length - 1, tdTraffic);
       const d2 = tdDelayBetween(targetKey, 0, tIdx, tdTraffic);
+      const toTerm = furthestObs
+        ? obsMinutes(furthestObs) + driveMinutes(busKey, Number(furthestObs.seq) - 1, busStops.length - 1, tdTraffic)
+        : driveMinutes(busKey, bus.pos, busStops.length - 1, tdTraffic);
+      const fromTermToTarget = driveMinutes(targetKey, 0, tIdx, tdTraffic);
+      const isSlowTurn = !!bus.stalled || (Array.isArray(bus.gpsSlowZones) ? bus.gpsSlowZones.length > 0 : !!bus.slow);
+      const lo = Math.max(2, Math.round(toTerm + 1 + fromTermToTarget));
+      const hi = Math.max(lo + 2, Math.round(toTerm + 4 + fromTermToTarget + (isSlowTurn ? 1.5 : 0)));
+      const termName = targetStops[0].short;
+      const conf = (bus.bunched || isSlowTurn || bus.stalled) ? 'low' : 'med';
+      const confLabel = bus.stalled
+        ? ('Low · Stuck' + (bus.bunched ? ' + Bunched' : ''))
+        : (bus.bunched ? 'Low · Bunched' : (isSlowTurn ? 'Low · Slow' : 'Medium'));
+      const toTermMin = Math.max(1, Math.round(toTerm));
       const tdDelay = {
         extraMin: d1.extraMin + d2.extraMin,
         level: (d2.extraMin > d1.extraMin ? d2.level : d1.level),
@@ -771,13 +858,17 @@ window.MBData = (() => {
       return {
         bus, role: 'turnaround', sortMin: (lo + hi) / 2, etaLabel: `~${lo}–${hi} min`, shortEta: `~${lo}–${hi}m`, conf, confLabel,
         delayLevel, delayTag,
-        where: bus.where, why, bunched: !!bus.bunched, slow: !!bus.slow, stalled: !!bus.stalled
+        where: bus.where, why, bunched: !!bus.bunched, slow: isSlowTurn, stalled: !!bus.stalled
       };
     }
 
-    // Same direction but already past target stop -> Full loop back around
+    // Same direction but already past target stop -> Full loop back around (anchored to live end-of-lane GPS ETA)
     if (bus.dir === targetDir && bus.pos > tIdx) {
-      const toEnd = driveMinutes(busKey, bus.pos, busStops.length - 1, tdTraffic);
+      const obsList = Array.isArray(bus.observations) ? bus.observations : [];
+      const furthestObs = findAnchorObs(obsList, busStops.length);
+      const toEnd = furthestObs
+        ? obsMinutes(furthestObs) + driveMinutes(busKey, Number(furthestObs.seq) - 1, busStops.length - 1, tdTraffic)
+        : driveMinutes(busKey, bus.pos, busStops.length - 1, tdTraffic);
       const oppKey = laneKey(targetRoute, targetDir === 'out' ? 'in' : 'out');
       const oppStops = STOPS[oppKey];
       const retTrip = oppStops ? driveMinutes(oppKey, 0, oppStops.length - 1, tdTraffic) : 0;
@@ -786,9 +877,13 @@ window.MBData = (() => {
       const hi = Math.max(lo + 4, Math.round(toEnd + retTrip + fromTermToTarget + 7));
       const endName = busStops[busStops.length - 1].short;
       const termName = targetStops[0].short;
+      const dRet = oppStops ? tdDelayBetween(oppKey, 0, oppStops.length - 1, tdTraffic) : { extraMin: 0, level: 'ok', label: '' };
+      const hasLoopJam = dRet.level === 'jam';
       return {
         bus, role: 'loop', sortMin: (lo + hi) / 2, etaLabel: `~${lo}–${hi} min`, shortEta: `~${lo}–${hi}m`,
-        conf: 'loop', confLabel: 'Full loop', delayLevel: null, delayTag: null,
+        conf: 'loop', confLabel: 'Full loop',
+        delayLevel: hasLoopJam ? 'jam' : null,
+        delayTag: hasLoopJam ? `+${Math.max(1, Math.round(dRet.extraMin))}m ${/tunnel/i.test(dRet.label) ? 'tunnel' : 'traffic'}` : null,
         where: bus.where,
         why: `${bus.dir === 'out' ? 'Outbound' : 'Return'} (~${Math.max(1, Math.round(toEnd))} min to ${endName}), then returns via ${termName}`,
         bunched: !!bus.bunched, slow: !!bus.slow, stalled: !!bus.stalled
@@ -817,7 +912,7 @@ window.MBData = (() => {
     const stopList = STOPS[key] || [];
     const termName = stopList.length ? stopList[0].short : '';
     const routeZones = (Array.isArray(ds.slowZones) ? ds.slowZones : [])
-      .filter(z => z && z.route === route && z.dir === dir);
+      .filter(z => z && z.route === route && z.dir === dir && hasNum(z.segStart) && Number(z.segStart) < stopIdx);
     const zonePlace = routeZones.length && routeZones[0].place ? routeZones[0].place : '';
     const loop = arr.filter(x => x.role === 'loop');
     const tdCorridor = (ds.tdTraffic && ds.tdTraffic.routeCorridors && ds.tdTraffic.routeCorridors[route]) || null;
@@ -836,11 +931,16 @@ window.MBData = (() => {
 
     if (direct.length === 0) {
       if (turn.length > 0) {
+        const nearTerm = driveMinutes(key, 0, stopIdx) <= 4.0;
         return {
           kind: 'warn',
           title: `No bus on this side yet — next bus is still turning around`,
-          body: `Next confirmed GPS bus is heading back to ${termName} first (${turn[0].etaLabel} estimated).`,
-          shortBody: `Next confirmed returning bus estimates ${turn[0].etaLabel} after turning around.`,
+          body: nearTerm
+            ? `Next confirmed GPS bus is heading back to ${termName} first (${turn[0].etaLabel} estimated). Buses waiting at ${termName} only appear on GPS after departing.`
+            : `Next confirmed GPS bus is heading back to ${termName} first (${turn[0].etaLabel} estimated).`,
+          shortBody: nearTerm
+            ? `Next returning bus estimates ${turn[0].etaLabel}; a bus staged at ${termName} appears only after departing.`
+            : `Next confirmed returning bus estimates ${turn[0].etaLabel} after turning around.`,
           ...extras
         };
       }
@@ -873,12 +973,12 @@ window.MBData = (() => {
     }
 
     if (bunchedCount >= 2) {
-      const hasSlow = arr.some(x => x.slow);
+      const hasSlow = direct.some(x => x.slow) || turn.some(x => x.slow);
       const slowZone = routeZones[0];
       let title = 'Rush-hour bus bunching detected';
       if (hasSlow) {
         if (slowZone && zonePlace) title = `Rush-hour bunching + slow traffic near ${zonePlace}`;
-        else if (Array.isArray(ds.slowZones) && ds.slowZones.length) title = `Rush-hour bunching + slower traffic ahead`;
+        else if (routeZones.length > 0 || turn.some(x => x.slow)) title = `Rush-hour bunching + slower traffic ahead`;
       }
       return {
         kind: 'warn',
@@ -919,14 +1019,18 @@ window.MBData = (() => {
     const prevBuses = prevDataset && Array.isArray(prevDataset.buses) ? prevDataset.buses : [];
     const out = {};
 
+    const isDepartingBay = (route, forDir) => {
+      const depKey = laneKey(route, forDir);
+      return currBuses.some(b => b && b.route === route && b.dir === forDir &&
+        hasNum(b.pos) && (Number(b.pos) <= 1.0 || driveMinutes(depKey, 0, Number(b.pos)) <= 4.5));
+    };
+
     // Carry forward unexpired entries, clearing immediately on a departing bus
     for (const k of Object.keys(prev)) {
       const e = prev[k];
       if (!e || !Number.isFinite(e.arrivedMs)) continue;
       if (now - e.arrivedMs > TTL_MS || e.arrivedMs > now + 60000) continue;
-      const departing = currBuses.some(b => b && b.route === e.route && b.dir === e.forDir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) <= 2.2);
-      if (departing) continue;
+      if (isDepartingBay(e.route, e.forDir)) continue;
       out[k] = e;
     }
 
@@ -942,17 +1046,15 @@ window.MBData = (() => {
       const lastIdx = bStops.length - 1;
       const zoneStart = lastIdx - 1.2;
       const prevNear = prevBuses.filter(b => b && b.route === lane.route && b.dir === lane.dir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) >= zoneStart).length;
+        hasNum(b.pos) && Number(b.pos) >= zoneStart).length;
       if (!prevNear) continue;
       const currNear = currBuses.filter(b => b && b.route === lane.route && b.dir === lane.dir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) >= zoneStart - 0.35).length;
+        hasNum(b.pos) && Number(b.pos) >= zoneStart - 0.35).length;
       if (currNear >= prevNear) continue;
       const forDir = lane.dir === 'out' ? 'in' : 'out';
       const mk = `${lane.route}_${forDir}`;
       if (out[mk]) continue;
-      const departing = currBuses.some(b => b && b.route === lane.route && b.dir === forDir &&
-        Number.isFinite(Number(b.pos)) && Number(b.pos) <= 2.2);
-      if (departing) continue;
+      if (isDepartingBay(lane.route, forDir)) continue;
       const lastStop = bStops[lastIdx];
       out[mk] = {
         route: lane.route, forDir, place: lastStop.name,

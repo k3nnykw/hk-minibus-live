@@ -220,10 +220,11 @@ test('Multi-stop parseSweepResults keeps b.pos anchored to firstSeq and uses liv
   assert.equal(arrExact[0].role, 'direct');
   assert.equal(arrExact[0].sortMin, 4, 'Exact live observation diff must be used directly');
 
-  // Target stop index 9 => seq 10: anchor from seq 8 (index 7) + baseline segs 7..8 (0.6 + 0.6)
+  // Target stop index 9 => seq 10: anchor from seq 8 (index 7) + calibrated baseline segs 7..8
+  const expectedAnchored = 4 + MB.SEG_MIN['58_1'][7] + MB.SEG_MIN['58_1'][8];
   const arrAnchored = MB.getStopArrivals(ds, '58', 'out', 9);
   assert.equal(arrAnchored.length, 1);
-  assert.ok(Math.abs(arrAnchored[0].sortMin - 5.2) < 1e-9, `anchored ETA should be 5.2, got ${arrAnchored[0].sortMin}`);
+  assert.ok(Math.abs(arrAnchored[0].sortMin - expectedAnchored) < 1e-9, `anchored ETA should be ${expectedAnchored}, got ${arrAnchored[0].sortMin}`);
 });
 
 test('parseSweepResults rejects null and empty diff values without fabricating ghost buses', () => {
@@ -414,9 +415,9 @@ test('Multi-bus cross-stop association uses baseline segment time (no swap or fa
   const busA = ds.buses.find(b => b.firstTs === base);
   const busB = ds.buses.find(b => b.firstTs === base + 150000);
   assert.ok(busA && busB, 'Both buses must be materialized');
-  // Row at 350s matches Bus B (dt=200s, err 46s) not Bus A (dt=350s, err 104s)
-  assert.equal(busB.observations[1].ts, base + 350000, 'Bus B must match the 350s arrival');
-  assert.equal(busA.observations[1].ts, base + 390000, 'Bus A must match the 390s arrival');
+  // Order-preserving global min-cost: Bus A (0->350s, err 80s) + Bus B (150->390s, err 30s) = 110s total vs swapped 190s
+  assert.equal(busA.observations[1].ts, base + 350000, 'Leading Bus A must match the earlier 350s arrival (no swap)');
+  assert.equal(busB.observations[1].ts, base + 390000, 'Trailing Bus B must match the later 390s arrival (no swap)');
   assert.equal(ds.slowZones.length, 0, 'Neither cross-stop delta exceeds the slow-zone threshold');
 });
 
@@ -754,4 +755,173 @@ test('getRouteAlert returns loop-specific pure-GPS copy when all active buses ar
   assert.doesNotMatch(al.title, /No live GPS buses/i, 'Must not contradict active loop fleet');
   assert.match(al.title, /passed your stop/i);
   assert.match(al.body, /full loop/i);
+});
+
+test('Order-preserving stitching prevents live 69X tunnel & 58_2 Tin Wan bus-identity swaps', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-31T11:17:46+08:00');
+  const met = (min) => ({
+    diff: Math.round(min),
+    timestamp: new Date(t0 + min * 60000).toISOString(),
+    remarks_en: null, remarks_tc: null, remarks_sc: null
+  });
+  // Exact Sweep 6 live 69X_1 geometry: Bus A inside tunnel (s11=5.85, s14=10.83), Bus B at Aberdeen (s9=0.54, s10=3.79, s11=11.52, s14=16.51)
+  const ds = MB.parseSweepResults([
+    { route: '69X', dir: 'out', rseq: 1, sseq: 9, etas: [met(0.54)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 10, etas: [met(3.79)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 11, etas: [met(5.85), met(11.52)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 14, etas: [met(10.83), met(16.51)] }
+  ], { nowMs: t0 });
+  const out69 = ds.buses.filter(b => b.route === '69X' && b.dir === 'out').sort((a, b) => b.pos - a.pos);
+  assert.equal(out69.length, 2, 'Must track 2 distinct 69X outbound buses without merging');
+  const leadEnd = out69[0].observations.find(o => o.seq === 14);
+  const trailEnd = out69[1].observations.find(o => o.seq === 14);
+  assert.ok(leadEnd && trailEnd && leadEnd.ts < trailEnd.ts, 'Leading bus must reach CWB earlier than trailing bus (no swap)');
+  assert.equal(ds.slowZones.length, 0, 'Normal 7.1m tunnel leg must not fire a false slow zone');
+});
+
+test('Turnaround & full-loop evaluateBusForStop anchor to live eGMB terminus GPS ETA', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-31T11:17:46+08:00');
+  const met = (min) => ({
+    diff: Math.round(min),
+    timestamp: new Date(t0 + min * 60000).toISOString(),
+    remarks_en: null, remarks_tc: null, remarks_sc: null
+  });
+  // Returning 69X bus with live eGMB terminus arrival = 17.8m at seq 8 (Cyberport)
+  const ds = MB.parseSweepResults([
+    { route: '69X', dir: 'in', rseq: 2, sseq: 2, etas: [met(8.6)] },
+    { route: '69X', dir: 'in', rseq: 2, sseq: 8, etas: [met(17.8)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 10, etas: [met(2.0)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 14, etas: [met(14.1)] }
+  ], { nowMs: t0 });
+  const arrs = MB.getStopArrivals(ds, '69X', 'out', 3);
+  const turn = arrs.find(a => a.role === 'turnaround');
+  const loop = arrs.find(a => a.role === 'loop');
+  assert.ok(turn, 'Expected turnaround evaluation');
+  assert.ok(turn.sortMin >= 17.8 + 2.4 + 1.0, `Turnaround ETA (${turn.sortMin}) must exceed live Cyberport arrival (17.8m) + drive to Phase 2 (2.5m) + break`);
+  assert.ok(loop, 'Expected full-loop evaluation');
+  assert.ok(loop.sortMin >= 14.1 + 20.0 + 2.4, `Full-loop ETA (${loop.sortMin}) must reflect live CWB arrival (14.1m) + full calibrated return + drive to Phase 2`);
+});
+
+test('Downstream GPS slow zones do not pollute upstream direct bus evaluations', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-31T11:18:00+08:00');
+  const met = (min) => ({
+    diff: Math.round(min),
+    timestamp: new Date(t0 + min * 60000).toISOString(),
+    remarks_en: null, remarks_tc: null, remarks_sc: null
+  });
+  // Bus approaching Phase 2 (seq 4, diff=1) with a severe slowdown far downstream at Aberdeen Tunnel (seq 10 -> seq 11 = 15m)
+  const ds = MB.parseSweepResults([
+    { route: '69X', dir: 'out', rseq: 1, sseq: 4, etas: [met(1.0)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 10, etas: [met(10.0)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 11, etas: [met(25.0)] }
+  ], { nowMs: t0 });
+  assert.ok(ds.slowZones.some(z => z.segStart === 9 && z.segEnd === 10), 'Severe 15m tunnel leg should create a slow zone');
+  const evP2 = MB.getStopArrivals(ds, '69X', 'out', 3).find(a => a.role === 'direct');
+  assert.ok(evP2, 'Direct bus at Phase 2 must exist');
+  assert.equal(evP2.conf, 'high', 'Downstream tunnel slow zone must not downgrade upstream Phase 2 direct bus');
+  assert.equal(evP2.etaLabel, '1 min', 'Direct GPS ETA at Phase 2 must stay clean and unpolluted');
+});
+
+test('Fast-moving trailing bus is not falsely flagged stalled when leading bus drops to diff=0', () => {
+  const MB = loadDataModule();
+  const t0 = Date.parse('2026-12-31T11:15:15+08:00');
+  const met = (pollMs, min) => ({
+    diff: Math.round(min),
+    timestamp: new Date(pollMs + min * 60000).toISOString(),
+    remarks_en: null, remarks_tc: null, remarks_sc: null
+  });
+  // Sweep 1: leading bus at 0.75m (diff=1), trailing bus at 2.37m (diff=2)
+  const prev = MB.parseSweepResults([
+    { route: '58', dir: 'in', rseq: 2, sseq: 5, etas: [met(t0, 0.75), met(t0, 2.37)] }
+  ], { nowMs: t0 });
+  // Sweep 2 (60s later): leading bus at 0.0m (diff=0), trailing bus progressed faster to 0.97m (diff=1)
+  const curr = MB.parseSweepResults([
+    { route: '58', dir: 'in', rseq: 2, sseq: 5, etas: [met(t0 + 60000, 0.0), met(t0 + 60000, 0.97)] }
+  ], { nowMs: t0 + 60000, prevDataset: prev });
+  assert.equal(curr.buses.length, 2);
+  assert.ok(curr.buses.every(b => !b.stalled), 'Neither moving bus may be flagged as stalled');
+});
+
+test('STOPS 58_2 stop 10 ID matches live eGMB, late-locking 69X clears bay memory, and TD uses harmonic mean with deadband', () => {
+  const MB = loadDataModule();
+  assert.equal(MB.STOPS['58_2'][9].id, 20000370, '58_2 seq 10 Tin Wan stop_id must match live HK eGMB');
+
+  const t0 = Date.parse('2026-12-31T11:16:00+08:00');
+  const mem = { '69X_out': { route: '69X', forDir: 'out', place: 'Cyberport Terminus', lat: 22.26191, lon: 114.13015, arrivedMs: t0 } };
+  // Late-locking 69X bus first appears right at Phase 2 (pos 2.88)
+  const cleared = MB.updateTerminusMemory(mem, { polledMs: t0, buses: [] }, {
+    polledMs: t0 + 60000,
+    buses: [{ id: '69X-out-1', route: '69X', dir: 'out', pos: 2.88 }]
+  }, t0 + 60000);
+  assert.equal(cleared['69X_out'], undefined, 'Late-locking departing 69X bus at Phase 2 (pos 2.88) must clear Cyberport bay memory');
+
+  // TD harmonic mean + deadband + faulty 0 km/h sensor rejection
+  const xml = `<traffic><date>2026-12-31</date><time>11:20:00</time>
+    <segment><segment_id>1062</segment_id><valid>Y</valid><speed>60.0</speed></segment>
+    <segment><segment_id>5120</segment_id><valid>Y</valid><speed>15.0</speed></segment>
+    <segment><segment_id>2184</segment_id><valid>Y</valid><speed>45.0</speed></segment>
+    <segment><segment_id>2900</segment_id><valid>Y</valid><speed>0.0</speed></segment>
+  </traffic>`;
+  const parsed = MB.parseTrafficXml(xml);
+  assert.equal(parsed.segments['2900'], undefined, 'Faulty 0 km/h detector must be ignored');
+  const td = MB.computeTdTraffic(parsed);
+  // Harmonic mean of 60 and 15 is 2 / (1/60 + 1/15) = 24 km/h (vs arithmetic 37.5 km/h!)
+  assert.ok(Math.abs(td.legMultipliers['69X_2'][0].speedKmh - 24) < 0.2, `Expected harmonic mean ~24 km/h, got ${td.legMultipliers['69X_2'][0].speedKmh}`);
+  // 45 km/h is >= 85% of baseKmh=52 (44.2 km/h), so deadband keeps ratio === 1.0 (no free-flow inflation!)
+  assert.equal(td.legMultipliers['58_1'][2].ratio, 1.0, 'Normal 45 km/h flow within deadband must not inflate ETA');
+
+  // Continuous deadband hinge: 0.1 km/h below deadband (42.4 vs 42.5) must NOT jump discontinuously
+  const edgeXml = `<traffic><date>2026-12-31</date><time>11:20:00</time>
+    <segment><segment_id>1062</segment_id><valid>Y</valid><speed>42.4</speed></segment>
+  </traffic>`;
+  const edgeTd = MB.computeTdTraffic(MB.parseTrafficXml(edgeXml));
+  assert.ok(edgeTd.legMultipliers['69X_2'][0].extraMin < 0.1, `Expected smooth hinge near deadband, got +${edgeTd.legMultipliers['69X_2'][0].extraMin}m`);
+
+  // Null genMs / null remMin must never coerce to 0 (Unix epoch 1970 or 0 min Arriving)
+  const dsNullGen = MB.parseSweepResults([
+    { route: '58', dir: 'out', rseq: 1, sseq: 5, genMs: null, etas: [{ diff: 6, timestamp: '', remarks_en: null, remarks_tc: null, remarks_sc: null }] }
+  ], { nowMs: t0 });
+  assert.equal(dsNullGen.buses[0].firstTs, t0 + 6 * 60000, 'genMs: null must fall back to nowMs, never epoch 0');
+  const evNullRem = MB.evaluateBusForStop({
+    id: '58-out-1', route: '58', dir: 'out', pos: 3.1,
+    observations: [{ seq: 5, diff: 6, remMin: null }]
+  }, '58', 'out', 4);
+  assert.equal(evNullRem.sortMin, 6, 'remMin: null must fall back to diff (6m), never 0');
+
+  // Severe 17.5m Aberdeen Tunnel jam must stitch as 1 bus + slowZone (not split into 2 phantom buses)
+  const metMin = (m) => ({ diff: Math.round(m), timestamp: new Date(t0 + m * 60000).toISOString(), remarks_en: null, remarks_tc: null, remarks_sc: null });
+  const jamDs = MB.parseSweepResults([
+    { route: '69X', dir: 'out', rseq: 1, sseq: 10, etas: [metMin(1.0)] },
+    { route: '69X', dir: 'out', rseq: 1, sseq: 11, etas: [metMin(18.5)] }
+  ], { nowMs: t0 });
+  assert.equal(jamDs.buses.length, 1, 'Severe 17.5m tunnel jam must stitch as 1 bus, not split');
+  assert.ok(jamDs.slowZones.some(z => z.segStart === 9 && z.segEnd === 10), 'Severe tunnel jam must emit a slowZone');
+
+  // Time-based bay memory: a 58 bus 8+ min downstream (pos 3.0) must NOT suppress Aberdeen bay arrival
+  const mem58 = MB.updateTerminusMemory({}, {
+    polledMs: t0,
+    buses: [{ id: '58-in-1', route: '58', dir: 'in', pos: 9.7 }]
+  }, {
+    polledMs: t0 + 30000,
+    buses: [{ id: '58-out-1', route: '58', dir: 'out', pos: 3.0 }]
+  }, t0 + 30000);
+  assert.ok(mem58['58_out'], '58 bus 8.5m downstream (pos 3.0) must not suppress new Aberdeen bay arrival');
+
+  // Long first-leg lanes (69X_2 11m, 58_2 5.7m): any departing bus still on leg 0 (pos <= 1.0) must clear bay memory
+  const memIn = {
+    '69X_in': { route: '69X', forDir: 'in', place: 'Causeway Bay (Cannon St)', lat: 22.2807, lon: 114.1835, arrivedMs: t0 },
+    '58_in': { route: '58', forDir: 'in', place: 'Kennedy Town MTR', lat: 22.2814, lon: 114.1289, arrivedMs: t0 }
+  };
+  const clearedIn = MB.updateTerminusMemory(memIn, { polledMs: t0, buses: [] }, {
+    polledMs: t0 + 60000,
+    buses: [
+      { id: '69X-in-1', route: '69X', dir: 'in', pos: 0.75 },
+      { id: '58-in-1', route: '58', dir: 'in', pos: 0.85 }
+    ]
+  }, t0 + 60000);
+  assert.equal(clearedIn['69X_in'], undefined, 'Departing 69X_in bus on leg 0 (pos 0.75) must clear Causeway Bay memory');
+  assert.equal(clearedIn['58_in'], undefined, 'Departing 58_in bus on leg 0 (pos 0.85) must clear Kennedy Town memory');
 });
